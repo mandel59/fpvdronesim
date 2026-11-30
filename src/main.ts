@@ -207,6 +207,8 @@ let lastMixerThrottle = 0;
 let turtleOn = false;
 /** time the crashed quad has been resting upright */
 let crashRest = 0;
+/** time the crashed quad has been at rest (any orientation); the crash hint waits for it */
+let crashStill = 0;
 
 function setTurtle(on: boolean): void {
   turtleOn = on;
@@ -230,6 +232,8 @@ function updateRecovery(dt: number): void {
     quad.crashed = false;
     showFlash('UPRIGHT');
   }
+  const still = quad.grounded && quad.vel.length() < 0.3 && quad.w.length() < 1;
+  crashStill = quad.crashed && still ? crashStill + dt : 0;
   crashRest = quad.crashed && !turtleOn && !demo.active && upright && quad.vel.length() < 0.3 ? crashRest + dt : 0;
   if (crashRest > 0.8) {
     quad.crashed = false; // disarmed: lower the throttle to re-arm
@@ -437,11 +441,12 @@ function frame(now: number): void {
     horizon: fpvView && settings.osd.horizon ? { roll: -_euler.z, pitch: _euler.x } : null,
     sidebars: fpvView && settings.osd.sidebars,
     mode: demo.active ? 'DEMO' : turtleOn ? 'TURTLE' : MODE_OSD[settings.sim.mode],
-    crashHint: quad.crashed
-      ? quad.upInBody(_up).y < 0.3
+    // decided once the quad has come to rest, so it does not flicker while it tumbles. Resting upright
+    // re-arms by itself (updateRecovery); on its back or side it needs turtle mode or a reset.
+    crashHint:
+      quad.crashed && crashStill > 0.5 && quad.upInBody(_up).y < 0.85
         ? `${control('turtle', 'F')} でタートルモード ・ ${control('reset', 'R')} でリセット`
-        : `${control('reset', 'R')} でリセット（止まると再アームできます）`
-      : '',
+        : '',
     turtle: turtleOn ? `スティックを起こしたい方向へ倒す ・ ${control('turtle', 'F')} で終了` : '',
     view: settings.sim.view.toUpperCase(),
     armed: quad.armed,
