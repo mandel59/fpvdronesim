@@ -88,6 +88,9 @@ interface StepState {
   startPos: Vector3;
   startRight: Vector3;
   yawAcc: number;
+  /** heading change while flying along, left (+) and right, for the turn steps (rad) */
+  leftTurn: number;
+  rightTurn: number;
   lastHeading: number;
   hold: number;
   startDist: number;
@@ -121,6 +124,23 @@ const _f = new Vector3();
 function heading(q: Quad): number {
   _f.set(0, 0, -1).applyQuaternion(q.q);
   return Math.atan2(-_f.x, -_f.z);
+}
+
+/**
+ * Turn objective: left and right heading change, counted only while flying along (so spinning on
+ * the spot with yaw does not count). Progress is half per direction, each up to `each` radians.
+ */
+function turnBothWays(h: TutorialHost, s: StepState, each: number, minSpeed: number): number {
+  const hd = heading(h.quad);
+  let d = hd - s.lastHeading;
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  s.lastHeading = hd;
+  if (h.quad.pos.y > 0.5 && Math.hypot(h.quad.vel.x, h.quad.vel.z) > minSpeed) {
+    if (d > 0) s.leftTurn += d;
+    else s.rightTurn -= d;
+  }
+  return (Math.min(each, s.leftTurn) + Math.min(each, s.rightTurn)) / (2 * each);
 }
 
 function horizDist(a: Vector3, b: Vector3): number {
@@ -193,6 +213,14 @@ const ANGLE_STEPS: Step[] = [
       _f.subVectors(h.quad.pos, s.startPos);
       return Math.abs(_f.dot(s.startRight)) / 5;
     },
+  },
+  {
+    title: '左右に旋回',
+    text: (n) =>
+      `前に進みながら、${n.yaw}で左右に曲がってみましょう。左に 90°、右に 90°（順番は自由）曲がるとクリアです。`,
+    tip: (n) =>
+      `${n.pitch}で前に進みながら${n.yaw}を入れると、カーブを描いて曲がります。曲がる側に${n.roll}を少し添えると、外側に膨らまずにきれいに曲がれます。`,
+    check: (h, s) => turnBothWays(h, s, Math.PI / 2, 2),
   },
   {
     title: 'ゲートを通過',
@@ -271,20 +299,12 @@ const ACRO_STEPS: Step[] = [
     check: (h, s) => (h.quad.pos.y > 0.3 ? horizDist(h.quad.pos, s.startPos) / 20 : 0),
   },
   {
-    title: 'バンクターンで 180° 旋回',
-    text: (n) => `前に進みながら向きを 180° 変えて、来た方向に戻りましょう。${n.roll}で旋回する側に傾け、${n.pitch}を少し手前に引くと、曲がりながら進みます。`,
+    title: '左右にバンクターン',
+    text: (n) =>
+      `前に進みながら、左に 90°、右に 90°（順番は自由）曲がりましょう。${n.roll}で曲がる側に傾け、${n.pitch}を少し手前に引くと、曲がりながら進みます。`,
     tip: (n) =>
-      `ヨー（${n.yaw}）だけで向きを変えると、勢いのまま横滑りします。実際の FPV では「ロールで傾けて、ピッチで引く」バンクターンが基本で、ヨーは少し添えるだけです。`,
-    check: (h, s) => {
-      const hd = heading(h.quad);
-      let d = hd - s.lastHeading;
-      if (d > Math.PI) d -= Math.PI * 2;
-      if (d < -Math.PI) d += Math.PI * 2;
-      s.lastHeading = hd;
-      // only turning while actually flying along counts
-      if (h.quad.pos.y > 0.5 && Math.hypot(h.quad.vel.x, h.quad.vel.z) > 3) s.yawAcc += d;
-      return Math.abs(s.yawAcc) / Math.PI;
-    },
+      `ヨー（${n.yaw}）だけで向きを変えると、勢いのまま横滑りします。実際の FPV では「ロールで傾けて、ピッチで引く」バンクターンが基本で、ヨーは少し添えるだけです。曲がり終えたら、反対側にロールを当てて傾きを戻します。`,
+    check: (h, s) => turnBothWays(h, s, Math.PI / 2, 3),
   },
   {
     title: 'アクロでゲートを通過',
@@ -340,7 +360,7 @@ export class Tutorial {
   private doneAt = -1;
   private progress = 0;
   private prevMode: FlightMode = 'angle';
-  private state: StepState = { startPos: new Vector3(), startRight: new Vector3(), yawAcc: 0, lastHeading: 0, hold: 0, startDist: 1 };
+  private state: StepState = { startPos: new Vector3(), startRight: new Vector3(), yawAcc: 0, leftTurn: 0, rightTurn: 0, lastHeading: 0, hold: 0, startDist: 1 };
 
   private panel: HTMLElement;
   private stepEl: HTMLElement;
@@ -521,6 +541,8 @@ export class Tutorial {
     s.startRight.y = 0;
     s.startRight.normalize();
     s.yawAcc = 0;
+    s.leftTurn = 0;
+    s.rightTurn = 0;
     s.lastHeading = heading(q);
     s.hold = 0;
     s.startDist = Math.max(1, horizDist(q.pos, this.h.race.gates[0].center));
