@@ -45,7 +45,9 @@ const fpvMount = new THREE.Object3D();
 fpvMount.position.set(0, 0.012, -0.085);
 droneRoot.add(fpvMount);
 // the FPV camera follows the mount each frame (through the stabilizer) instead of being parented to it
-const fpvCam = new THREE.PerspectiveCamera(80, 1, 0.05, 4000);
+// near plane close to the nose contact sphere (2.5 cm) so the view does not cut into what the nose touches
+const fpvCam = new THREE.PerspectiveCamera(80, 1, 0.02, 4000);
+const _camN = new THREE.Vector3();
 scene.add(fpvCam);
 const stabilizer = new CameraStabilizer();
 const _mountQ = new THREE.Quaternion();
@@ -213,6 +215,8 @@ let turtleOn = false;
 let crashRest = 0;
 /** time the crashed quad has been at rest (any orientation); the crash hint waits for it */
 let crashStill = 0;
+/** time an armed quad has been lying tipped over */
+let tippedRest = 0;
 
 function setTurtle(on: boolean): void {
   turtleOn = on;
@@ -237,6 +241,15 @@ function updateRecovery(dt: number): void {
     showFlash('UPRIGHT');
   }
   const still = quad.grounded && quad.vel.length() < 0.3 && quad.w.length() < 1;
+  // tipped over and stuck without a crash (a soft flip, or left armed): there is no disarm switch, so
+  // treat it like a crash instead of letting the motors fight the ground; turtle / reset hints follow
+  const tipped = quad.upInBody(_up).y < Math.cos(THREE.MathUtils.degToRad(25));
+  tippedRest = !quad.crashed && !turtleOn && !demo.active && tipped && still ? tippedRest + dt : 0;
+  if (tippedRest > 0.7) {
+    quad.armed = false;
+    quad.crashed = true;
+    tippedRest = 0;
+  }
   crashStill = quad.crashed && still ? crashStill + dt : 0;
   crashRest = quad.crashed && !turtleOn && !demo.active && upright && quad.vel.length() < 0.3 ? crashRest + dt : 0;
   if (crashRest > 0.8) {
@@ -282,6 +295,21 @@ function stepPhysics(dt: number): void {
 const chaseHeading = new ChaseHeading();
 let lastView: ViewMode | '' = '';
 
+/**
+ * Rendering only: if the near plane would poke into the ground or a collider (nose on the ground,
+ * resting against a gate, upside down after a crash), slide the camera out along the contact
+ * normal. The clearance is the distance to the near plane's corners, where the frustum is widest.
+ */
+function keepCameraOutside(cam: THREE.PerspectiveCamera): void {
+  const tv = Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2);
+  const clearance = cam.near * Math.sqrt(1 + tv * tv * (1 + cam.aspect * cam.aspect)) + 0.002;
+  for (let i = 0; i < 3; i++) {
+    const depth = world.collision.query(cam.position, clearance, _camN);
+    if (depth <= 0) break;
+    cam.position.addScaledVector(_camN, depth);
+  }
+}
+
 function updateCameras(dt: number): THREE.Camera {
   const view = settings.sim.view;
   const prevView = lastView;
@@ -292,6 +320,7 @@ function updateCameras(dt: number): THREE.Camera {
     fpvMount.getWorldPosition(fpvCam.position);
     fpvMount.getWorldQuaternion(_mountQ);
     fpvCam.quaternion.copy(stabilizer.update(_mountQ, dt, settings.video.stabilizer, settings.video.horizonLock));
+    keepCameraOutside(fpvCam);
     return fpvCam;
   }
   stabilizer.reset();
@@ -387,7 +416,9 @@ function frame(now: number): void {
   if (!ui.open) demo.update();
 
   // arming: lower throttle to arm after reset
-  const canArm = !demo.active && !quad.armed && !quad.crashed && !turtleOn;
+  // like Betaflight's small_angle check: no arming while tilted more than 25° (e.g. upside down)
+  const level = quad.upInBody(_up).y > Math.cos(THREE.MathUtils.degToRad(25));
+  const canArm = !demo.active && !quad.armed && !quad.crashed && !turtleOn && level;
   const needThrottleDown = canArm && input.sticks.throttle >= 0.05;
   // auto-arm (stands in for the arm switch): throttle low and the other sticks centred, so a stick
   // still held over (e.g. from turtle mode) can't make airmode tumble the quad the moment it arms
