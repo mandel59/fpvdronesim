@@ -26,12 +26,6 @@ export class InputManager {
   source: 'gamepad' | 'keyboard' = 'keyboard';
   gamepadName = '';
   onAction: (a: Action) => void = () => {};
-  /**
-   * Throttle stick relative to centre, -1 (down) .. +1 (up), for altitude hold. Self-centring
-   * gamepad sticks give it directly; full-range sticks use the middle of the travel; the keyboard
-   * uses W / S as momentary climb / descend.
-   */
-  climb = 0;
   /** Set while the settings UI is detecting a button, so presses are not treated as actions. */
   suppressButtons = false;
 
@@ -129,7 +123,6 @@ export class InputManager {
       this.gamepadName = pad.id;
       const p = this.profileFor(pad);
       for (const ch of CHANNELS) this.sticks[ch] = this.txValue(p, ch, this.channelValue(pad, ch));
-      this.climb = this.climbValue(pad, p);
       const btn = pad.buttons.map((b) => b.pressed);
       if (!this.suppressButtons) {
         for (const a of BUTTON_ACTIONS) {
@@ -154,21 +147,6 @@ export class InputManager {
     this.kb.pitch = ramp(this.kb.pitch, k('ArrowUp') - k('ArrowDown'), 5);
     this.kb.roll = ramp(this.kb.roll, k('ArrowRight') - k('ArrowLeft'), 5);
     Object.assign(this.sticks, this.kb);
-    // altitude hold: W / S climb and descend while held, released = hold
-    this.climb = k('KeyW') - k('KeyS');
-  }
-
-  /** Throttle stick relative to its centre (-1..1) for altitude hold. */
-  private climbValue(pad: Gamepad, p: InputProfile): number {
-    if (p.throttleMode === 'spring') {
-      // self-centring stick: the raw axis already is centre = 0
-      const m = p.map.throttle;
-      let v = this.axisValue(p, pad.axes, m.axis);
-      if (m.invert) v = -v;
-      return v;
-    }
-    // full-range stick or trigger: the middle of the travel is centre
-    return this.sticks.throttle * 2 - 1;
   }
 
   resetKeyboardThrottle(): void {

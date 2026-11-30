@@ -4,8 +4,8 @@ import { defaultFc, type FcSettings } from './fc';
 import { defaultTx, sanitizeTx, type TxSettings } from './transmitter';
 
 /** Flight modes, from beginner to expert (the mode button cycles in this order). */
-export type FlightMode = 'althold' | 'angle' | 'trainer' | 'acro';
-export const FLIGHT_MODES: FlightMode[] = ['althold', 'angle', 'trainer', 'acro'];
+export type FlightMode = 'angle' | 'trainer' | 'acro';
+export const FLIGHT_MODES: FlightMode[] = ['angle', 'trainer', 'acro'];
 export type ViewMode = 'fpv' | 'chase' | 'los';
 export type Channel = 'throttle' | 'yaw' | 'pitch' | 'roll';
 export const CHANNELS: Channel[] = ['throttle', 'yaw', 'pitch', 'roll'];
@@ -264,7 +264,7 @@ export function defaultSettings(): Settings {
       fov: 115,
     },
     sim: {
-      mode: 'althold',
+      mode: 'angle',
       view: 'fpv',
       crash: true,
       crashSpeed: 9,
@@ -379,7 +379,7 @@ export function loadSettings(): Settings {
       migrateThrottle(s, parsed);
       if (!['off', 'normal', 'strong'].includes(s.video.stabilizer)) s.video.stabilizer = 'off';
       migrateThrottleLimit(s);
-      if (!FLIGHT_MODES.includes(s.sim.mode)) s.sim.mode = 'althold';
+      if (!FLIGHT_MODES.includes(s.sim.mode)) s.sim.mode = 'angle';
       // profiles are a dynamic map: merge each one onto a full default profile
       const profiles = parsed?.input?.profiles;
       if (profiles && typeof profiles === 'object') {

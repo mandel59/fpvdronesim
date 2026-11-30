@@ -1,6 +1,5 @@
 import { Quaternion, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { AltHold, MAX_CLIMB } from '../src/altHold';
 import { CollisionWorld } from '../src/collision';
 import { rateSetpoint, type Sticks } from '../src/controller';
 import { Quad } from '../src/quad';
@@ -17,50 +16,6 @@ function setup(mode: FlightMode, y = 0.04) {
   q.armed = true;
   return { s, q, world: new CollisionWorld(), sp: new Vector3() };
 }
-
-describe('altitude hold', () => {
-  it('stays on the ground at centre stick, climbs on up stick, then holds', () => {
-    const { s, q, world, sp } = setup('althold');
-    const ah = new AltHold();
-    const sticks: Sticks = { throttle: 0, yaw: 0, pitch: 0, roll: 0 };
-    const run = (secs: number, climb: number, each?: () => void) => {
-      for (let i = 0; i < secs / DT; i++) {
-        rateSetpoint(sticks, q, s, sp);
-        q.step(DT, ah.compute(q, climb, DT), sp, world);
-        each?.();
-      }
-    };
-    run(1, 0);
-    expect(q.pos.y).toBeLessThan(0.1); // centre stick on the ground: no take-off
-    run(2, 1);
-    expect(q.vel.y).toBeGreaterThan(MAX_CLIMB * 0.8);
-    run(1.5, 0); // let go
-    const y0 = q.pos.y;
-    let lo = Infinity, hi = -Infinity;
-    run(10, 0, () => {
-      lo = Math.min(lo, q.pos.y);
-      hi = Math.max(hi, q.pos.y);
-    });
-    expect(Math.abs(q.pos.y - y0)).toBeLessThan(0.5);
-    expect(hi - lo).toBeLessThan(0.8); // baro noise makes it bob a little
-    // descend and land
-    run(6, -1);
-    expect(q.pos.y).toBeLessThan(0.1);
-    expect(q.crashed).toBe(false);
-  });
-
-  it('keeps altitude while flying forward in angle-style attitude', () => {
-    const { s, q, world, sp } = setup('althold', 5);
-    const ah = new AltHold();
-    const sticks: Sticks = { throttle: 0, yaw: 0, pitch: 0.6, roll: 0 };
-    for (let i = 0; i < 6 / DT; i++) {
-      rateSetpoint(sticks, q, s, sp);
-      q.step(DT, ah.compute(q, 0, DT), sp, world);
-    }
-    expect(q.vel.length()).toBeGreaterThan(5);
-    expect(Math.abs(q.pos.y - 5)).toBeLessThan(1);
-  });
-});
 
 describe('acro trainer', () => {
   it('stops the tilt near the limit with full stick, and plain acro does not', () => {

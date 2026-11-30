@@ -12,7 +12,6 @@ import { ChaseHeading } from './chaseCam';
 import { RaceTracker } from './race';
 import { fcThrottle, fcThrottleInverse } from './fc';
 import { FLIGHT_MODES, loadSettings, saveSettings, STD_BUTTON_NAMES, type ButtonAction, type FlightMode, type ViewMode } from './settings';
-import { AltHold } from './altHold';
 import { Tutorial } from './tutorial';
 import { SettingsUI } from './ui';
 import { buildWorld, highlightGates, updateWorld } from './world';
@@ -82,7 +81,6 @@ function resetDrone(): void {
   extCam.position.copy(world.start.pos).add(new THREE.Vector3(0, 1, 3));
   stabilizer.reset();
   chaseHeading.reset(quad.q);
-  altHold.reset();
   turtleOn = false;
 }
 
@@ -174,9 +172,6 @@ input.onAction = (a) => {
       const from = settings.sim.mode;
       settings.sim.mode = FLIGHT_MODES[(FLIGHT_MODES.indexOf(from) + 1) % FLIGHT_MODES.length];
       saveSettings(settings);
-      altHold.reset();
-      // keyboard: leaving altitude hold, start the manual throttle where the motors are now
-      if (from === 'althold' && input.source === 'keyboard') input.setKeyboardThrottle(fcThrottleInverse(lastMixerThrottle, settings.fc));
       showFlash(MODE_OSD[settings.sim.mode]);
       break;
     }
@@ -205,8 +200,7 @@ input.onAction = (a) => {
 };
 
 /** OSD names of the flight modes. */
-const MODE_OSD: Record<FlightMode, string> = { althold: 'ALT HOLD', angle: 'ANGLE', trainer: 'TRAINER', acro: 'ACRO' };
-const altHold = new AltHold();
+const MODE_OSD: Record<FlightMode, string> = { angle: 'ANGLE', trainer: 'TRAINER', acro: 'ACRO' };
 /** mixer throttle of the last physics step (what the motors were asked for) */
 let lastMixerThrottle = 0;
 /** turtle mode (flip over after crash) engaged */
@@ -226,11 +220,6 @@ function control(a: ButtonAction, key: string): string {
   if (!pad) return key;
   const i = input.profileFor(pad).buttons[a];
   return i < 0 ? '（未割り当て）' : (pad.mapping === 'standard' && STD_BUTTON_NAMES[i]) || `ボタン${i}`;
-}
-
-/** Throttle low enough to arm: bottom of the stick, or centre / below in altitude hold. */
-function throttleLowForArming(): boolean {
-  return settings.sim.mode === 'althold' ? input.climb < 0.1 : input.sticks.throttle < 0.05;
 }
 
 /** After a crash: turtle mode ends once upright, and a quad resting upright can be re-armed. */
@@ -258,7 +247,7 @@ function stepPhysics(dt: number): void {
     if (demo.active) throttle = demo.control(h, rateSp);
     else {
       rateSetpoint(input.sticks, quad, settings, rateSp);
-      throttle = settings.sim.mode === 'althold' ? altHold.compute(quad, input.climb, h) : fcThrottle(input.sticks.throttle, settings.fc);
+      throttle = fcThrottle(input.sticks.throttle, settings.fc);
     }
     lastMixerThrottle = throttle;
     // turtle: stick direction in the body frame (right = +x, forward = -z)
@@ -389,9 +378,11 @@ function frame(now: number): void {
 
   // arming: lower throttle to arm after reset
   const canArm = !demo.active && !quad.armed && !quad.crashed && !turtleOn;
-  const needThrottleDown = canArm && !throttleLowForArming();
-  if (canArm && throttleLowForArming()) quad.armed = true;
-  if (demo.active || !quad.armed) altHold.reset();
+  const needThrottleDown = canArm && input.sticks.throttle >= 0.05;
+  // auto-arm (stands in for the arm switch): throttle low and the other sticks centred, so a stick
+  // still held over (e.g. from turtle mode) can't make airmode tumble the quad the moment it arms
+  const sticksCentred = Math.max(Math.abs(input.sticks.roll), Math.abs(input.sticks.pitch), Math.abs(input.sticks.yaw)) < 0.2;
+  if (canArm && input.sticks.throttle < 0.05 && sticksCentred) quad.armed = true;
 
   const running = !paused && !ui.open && !tutorial.offering;
   if (running) {
@@ -458,8 +449,7 @@ function frame(now: number): void {
     needThrottleDown,
     paused,
     // like Betaflight's OSD: the throttle channel (after the transmitter), not the motor command
-    // altitude hold shows the motor command (the stick only sets the climb rate)
-    throttle: demo.active ? fcThrottleInverse(demo.throttle, settings.fc) : settings.sim.mode === 'althold' ? lastMixerThrottle : input.sticks.throttle,
+    throttle: demo.active ? fcThrottleInverse(demo.throttle, settings.fc) : input.sticks.throttle,
     speedKmh: quad.vel.length() * 3.6,
     altitude: quad.pos.y,
     voltage: b.voltage,

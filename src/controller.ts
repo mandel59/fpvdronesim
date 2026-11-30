@@ -48,7 +48,7 @@ export function rateSetpoint(st: Sticks, quad: Quad, s: Settings, out: Vector3):
       pitchRate = trainerLimit(pitchRate, pitch, -quad.w.x, lim);
     }
   } else {
-    // angle and altitude hold: the stick sets the tilt angle
+    // angle: the stick sets the tilt angle
     const maxA = s.sim.maxAngle * DEG;
     rollRate = clamp(ANGLE_GAIN * (st.roll * maxA - roll), -ANGLE_RATE_LIMIT, ANGLE_RATE_LIMIT);
     pitchRate = clamp(ANGLE_GAIN * (st.pitch * maxA - pitch), -ANGLE_RATE_LIMIT, ANGLE_RATE_LIMIT);
