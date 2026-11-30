@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import './style.css';
 import { rateSetpoint } from './controller';
 import { MotorAudio } from './audio';
+import { DemoMode } from './demo';
 import { createDroneModel } from './droneModel';
 import { fmtTime, Hud } from './hud';
 import { InputManager } from './input';
@@ -106,9 +107,24 @@ const tutorial = new Tutorial({
   applySettings,
   chime: () => settings.audio.enabled && audio.chime(settings.audio.volume),
 });
+const demo = new DemoMode({ quad, race, input, gates: world.gates, resetDrone, flash: showFlash });
+tutorial.onDemo = () => startDemo();
+function startDemo(): void {
+  if (tutorial.active) tutorial.stop();
+  paused = false;
+  demo.start();
+}
+function startTutorial(): void {
+  demo.stop();
+  tutorial.start();
+}
 ui.onStartTutorial = () => {
   ui.toggle(false);
-  tutorial.start();
+  startTutorial();
+};
+ui.onStartDemo = () => {
+  ui.toggle(false);
+  startDemo();
 };
 
 input.onAction = (a) => {
@@ -121,10 +137,15 @@ input.onAction = (a) => {
   switch (a) {
     case 'tutorial':
       if (tutorial.active) tutorial.stop();
-      else tutorial.start();
+      else startTutorial();
+      break;
+    case 'demo':
+      if (demo.active) demo.stop();
+      else startDemo();
       break;
     case 'reset':
-      resetDrone();
+      if (demo.active) demo.stop();
+      else resetDrone();
       break;
     case 'mode':
       settings.sim.mode = settings.sim.mode === 'acro' ? 'angle' : 'acro';
@@ -152,17 +173,25 @@ function stepPhysics(dt: number): void {
   let acc = dt;
   while (acc > 1e-9) {
     const h = Math.min(PHYSICS_DT, acc);
-    rateSetpoint(input.sticks, quad, settings, rateSp);
+    let throttle: number;
+    if (demo.active) throttle = demo.control(h, rateSp);
+    else {
+      rateSetpoint(input.sticks, quad, settings, rateSp);
+      throttle = input.sticks.throttle;
+    }
     prevPos.copy(quad.pos);
-    quad.step(h, input.sticks.throttle, rateSp, world.collision);
+    quad.step(h, throttle, rateSp, world.collision);
     simTime += h;
     acc -= h;
     if (!quad.crashed) {
       const ev = race.update(prevPos, quad.pos, simTime);
       if (ev?.kind === 'start') showFlash('GO!');
       else if (ev?.kind === 'lap') {
-        showFlash(`LAP ${fmtTime(ev.time)}${ev.best ? '  BEST!' : ''}`);
-        if (ev.best) localStorage.setItem(BEST_KEY, String(ev.time));
+        if (demo.active) showFlash(`DEMO LAP ${fmtTime(ev.time)}`);
+        else {
+          showFlash(`LAP ${fmtTime(ev.time)}${ev.best ? '  BEST!' : ''}`);
+          if (ev.best) localStorage.setItem(BEST_KEY, String(ev.time));
+        }
       }
     }
   }
@@ -196,6 +225,7 @@ const hintEl = document.getElementById('hint')!;
 const KEYBOARD_HINT = hintEl.textContent ?? '';
 const HINT_ACTIONS: [ButtonAction, string][] = [
   ['tutorial', 'チュートリアル'],
+  ['demo', 'デモ'],
   ['menu', '設定'],
   ['reset', 'リセット'],
   ['mode', 'モード'],
@@ -214,6 +244,17 @@ function updateHint(): void {
   if (hintEl.textContent !== text) hintEl.textContent = text;
 }
 
+function demoBanner(): string {
+  const pad = input.source === 'gamepad' ? input.getGamepad() : null;
+  if (!pad) return '自動操縦デモ — 矢印 / W・S / A・D キーで操縦を引き継ぎ ・ G で終了 ・ C で視点切替';
+  const p = input.profileFor(pad);
+  const name = (i: number) => (i < 0 ? '' : (pad.mapping === 'standard' && STD_BUTTON_NAMES[i]) || `ボタン${i}`);
+  const parts = ['自動操縦デモ — スティックを動かすと操縦を引き継ぎ'];
+  if (p.buttons.demo >= 0) parts.push(`${name(p.buttons.demo)} で終了`);
+  if (p.buttons.view >= 0) parts.push(`${name(p.buttons.view)} で視点切替`);
+  return parts.join(' ・ ');
+}
+
 let last = performance.now();
 function frame(now: number): void {
   requestAnimationFrame(frame);
@@ -225,10 +266,11 @@ function frame(now: number): void {
   input.update(dt);
   ui.update();
   updateHint();
+  if (!ui.open) demo.update();
 
   // arming: lower throttle to arm after reset
-  const needThrottleDown = !quad.armed && !quad.crashed && input.sticks.throttle >= 0.05;
-  if (!quad.armed && !quad.crashed && input.sticks.throttle < 0.05) quad.armed = true;
+  const needThrottleDown = !demo.active && !quad.armed && !quad.crashed && input.sticks.throttle >= 0.05;
+  if (!demo.active && !quad.armed && !quad.crashed && input.sticks.throttle < 0.05) quad.armed = true;
 
   const running = !paused && !ui.open && !tutorial.offering;
   if (running) {
@@ -275,13 +317,13 @@ function frame(now: number): void {
 
   const b = quad.battery;
   hud.draw({
-    mode: settings.sim.mode === 'acro' ? 'ACRO' : 'ANGLE',
+    mode: demo.active ? 'DEMO' : settings.sim.mode === 'acro' ? 'ACRO' : 'ANGLE',
     view: settings.sim.view.toUpperCase(),
     armed: quad.armed,
     crashed: quad.crashed,
     needThrottleDown,
     paused,
-    throttle: input.sticks.throttle,
+    throttle: demo.active ? demo.throttle : input.sticks.throttle,
     speedKmh: quad.vel.length() * 3.6,
     altitude: quad.pos.y,
     voltage: b.voltage,
@@ -302,12 +344,13 @@ function frame(now: number): void {
     inputSource: input.source === 'gamepad' ? 'PAD' : 'KEY',
     fps,
     soundHint: settings.audio.enabled && !audio.started,
-    sticks: tutorial.active || settings.sim.showSticks ? input.sticks : null,
+    sticks: !demo.active && (tutorial.active || settings.sim.showSticks) ? input.sticks : null,
+    banner: demo.active ? demoBanner() : '',
   });
 }
 
 applySettings();
 resetDrone();
 tutorial.offerIfFirstVisit();
-if (import.meta.env.DEV) Object.assign(window, { __sim: { quad, settings, race, fpvCam, world, scene, model, audio, tutorial } });
+if (import.meta.env.DEV) Object.assign(window, { __sim: { quad, settings, race, fpvCam, world, scene, model, audio, tutorial, demo } });
 requestAnimationFrame(frame);

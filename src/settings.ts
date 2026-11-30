@@ -14,8 +14,8 @@ export const CHANNELS: Channel[] = ['throttle', 'yaw', 'pitch', 'roll'];
 export type ThrottleMode = 'absolute' | 'spring' | 'trigger';
 
 /** 'next' = confirm / advance (dialogs, tutorial). Each physical button should map to at most one action. */
-export type ButtonAction = 'next' | 'reset' | 'mode' | 'view' | 'menu' | 'pause' | 'mute' | 'tutorial';
-export const BUTTON_ACTIONS: ButtonAction[] = ['next', 'reset', 'mode', 'view', 'menu', 'pause', 'mute', 'tutorial'];
+export type ButtonAction = 'next' | 'reset' | 'mode' | 'view' | 'menu' | 'pause' | 'mute' | 'tutorial' | 'demo';
+export const BUTTON_ACTIONS: ButtonAction[] = ['next', 'reset', 'mode', 'view', 'menu', 'pause', 'mute', 'tutorial', 'demo'];
 
 /**
  * Assigns `button` to `action` and unassigns it from any other action.
@@ -115,7 +115,7 @@ export interface InputPreset {
   profile: () => InputProfile;
 }
 
-const NO_BUTTONS: Record<ButtonAction, number> = { next: -1, reset: -1, mode: -1, view: -1, menu: -1, pause: -1, mute: -1, tutorial: -1 };
+const NO_BUTTONS: Record<ButtonAction, number> = { next: -1, reset: -1, mode: -1, view: -1, menu: -1, pause: -1, mute: -1, tutorial: -1, demo: -1 };
 
 /** Default buttons for the W3C "standard" mapping (Xbox names). */
 const STANDARD_BUTTONS: Record<ButtonAction, number> = {
@@ -124,6 +124,7 @@ const STANDARD_BUTTONS: Record<ButtonAction, number> = {
   mode: 2, // X
   view: 3, // Y
   pause: 5, // RB
+  demo: 4, // LB
   tutorial: 8, // Back
   menu: 9, // Start
   mute: -1,
@@ -257,10 +258,13 @@ export function profileFromSaved(id: string, saved: unknown): InputProfile {
   if (legacy) {
     // untouched old defaults: switch to the new layout (A = next, B = reset, ...)
     base.buttons = { ...STANDARD_BUTTONS };
-  } else if (!('next' in btns)) {
-    // customized profile from before "next" existed: don't steal a button already in use
-    const inUse = BUTTON_ACTIONS.some((a) => a !== 'next' && base.buttons[a] === base.buttons.next);
-    if (inUse) base.buttons.next = -1;
+  } else {
+    // actions added after the profile was saved: don't let their default steal a button already in use
+    for (const a of BUTTON_ACTIONS) {
+      if (a in btns) continue;
+      const b = base.buttons[a];
+      if (b >= 0 && BUTTON_ACTIONS.some((o) => o !== a && base.buttons[o] === b)) base.buttons[a] = -1;
+    }
   }
   return base;
 }

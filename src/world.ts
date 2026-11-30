@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { boxCollider, CollisionWorld, cylCollider, sphereCollider } from './collision';
-import { makeGate, type Gate } from './race';
+import type { Gate } from './race';
+import { addGateColliders, BAR, buildGates, GATE_H, gateParts, START, TRACK } from './track';
 
 export interface World {
   collision: CollisionWorld;
@@ -13,24 +14,6 @@ export interface World {
   sky: Sky;
   sunDir: THREE.Vector3;
 }
-
-const GATE_W = 1.8;
-const GATE_H = 1.8;
-const BAR = 0.12;
-
-/** [x, z, elevation of opening bottom] */
-const TRACK: [number, number, number][] = [
-  [0, -30, 0.3],
-  [22, -62, 0.3],
-  [58, -74, 4],
-  [92, -50, 0.3],
-  [96, -12, 0.3],
-  [70, 18, 7],
-  [32, 34, 0.3],
-  [2, 40, 2],
-  [-28, 22, 0.3],
-  [-22, -4, 0.3],
-];
 
 function mulberry32(seed: number) {
   return () => {
@@ -124,7 +107,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): W
   scene.add(ground);
 
   // start pad
-  const start = { pos: new THREE.Vector3(0, 0.05, 6), yaw: 0 };
+  const start = { pos: START.pos.clone(), yaw: START.yaw };
   const pad = new THREE.Mesh(
     new THREE.CylinderGeometry(1.5, 1.5, 0.01, 32),
     new THREE.MeshLambertMaterial({ color: 0x333338 }),
@@ -136,61 +119,30 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): W
   padMark.rotation.x = -Math.PI / 2;
   padMark.position.set(start.pos.x, 0.007, start.pos.z);
   scene.add(padMark);
-  start.pos.y = 0.04;
 
   // ---------------- gates
-  const gates: Gate[] = [];
+  const gates = buildGates();
+  addGateColliders(collision, gates);
   const gateMeshes: THREE.MeshStandardMaterial[] = [];
   const postMat = new THREE.MeshStandardMaterial({ color: 0x555a60, roughness: 0.6, metalness: 0.4 });
   const n = TRACK.length;
-  for (let i = 0; i < n; i++) {
-    const [x, z, elev] = TRACK[i];
-    const [px, pz] = TRACK[(i - 1 + n) % n];
-    const [nx, nz] = TRACK[(i + 1) % n];
-    const dx = nx - px, dz = nz - pz;
-    const yaw = Math.atan2(-dx, -dz);
-    const center = new THREE.Vector3(x, elev + GATE_H / 2 + BAR, z);
-    gates.push(makeGate(center, yaw, GATE_W, GATE_H));
-
+  gates.forEach((g, i) => {
     const mat = new THREE.MeshStandardMaterial({ color: i === 0 ? 0xffffff : 0xff6a00, roughness: 0.5, emissive: 0x000000 });
     gateMeshes.push(mat);
     const grp = new THREE.Group();
-    grp.position.copy(center);
-    grp.rotation.y = yaw;
-    const ow = GATE_W / 2 + BAR / 2, oh = GATE_H / 2 + BAR / 2;
-    const bars: [number, number, number, number][] = [
-      [0, oh, GATE_W + BAR * 2, BAR],
-      [0, -oh, GATE_W + BAR * 2, BAR],
-      [-ow, 0, BAR, GATE_H],
-      [ow, 0, BAR, GATE_H],
-    ];
-    for (const [bx, by, bw, bh] of bars) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, BAR), mat);
-      m.position.set(bx, by, 0);
+    grp.position.copy(g.center);
+    grp.rotation.y = g.yaw;
+    for (const p of gateParts(g)) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(p.w, p.h, p.d), p.leg ? postMat : mat);
+      m.position.set(p.x, p.y, 0);
       m.castShadow = true;
       grp.add(m);
-      const wc = new THREE.Vector3(bx, by, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw).add(center);
-      collision.add(boxCollider(wc, new THREE.Vector3(bw / 2, bh / 2, BAR / 2), yaw));
     }
-    // legs down to the ground
-    const legH = center.y - oh;
-    if (legH > 0.05) {
-      for (const sx of [-ow, ow]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, legH, 0.08), postMat);
-        leg.position.set(sx, -oh - legH / 2, 0);
-        leg.castShadow = true;
-        grp.add(leg);
-        const wc = new THREE.Vector3(sx, -oh - legH / 2, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw).add(center);
-        collision.add(boxCollider(wc, new THREE.Vector3(0.04, legH / 2, 0.04), yaw));
-      }
-    }
-    // number plate
     const plate = numberSprite(i + 1);
-    plate.position.set(0, oh + 0.45, 0);
+    plate.position.set(0, GATE_H / 2 + BAR + 0.45, 0);
     grp.add(plate);
     scene.add(grp);
-  }
-
+  });
   // ---------------- buildings & structures
   const concrete = new THREE.MeshStandardMaterial({ color: 0x9a9a94, roughness: 0.9 });
   const addBox = (x: number, y0: number, z: number, w: number, h: number, d: number, yaw: number, mat: THREE.Material) => {

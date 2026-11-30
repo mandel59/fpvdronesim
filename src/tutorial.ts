@@ -28,6 +28,7 @@ interface Names {
   mode: string;
   tutorial: string;
   cancel: string;
+  demo: string;
 }
 
 function names(input: InputManager): Names {
@@ -46,6 +47,7 @@ function names(input: InputManager): Names {
       mode: 'M',
       tutorial: 'T',
       cancel: 'Esc',
+      demo: 'G',
     };
   }
   const p = input.profileFor(pad);
@@ -58,6 +60,7 @@ function names(input: InputManager): Names {
     reset: btn(p.buttons.reset, 'R キー'),
     mode: btn(p.buttons.mode, 'M キー'),
     tutorial: btn(p.buttons.tutorial, 'T キー'),
+    demo: btn(p.buttons.demo, 'G キー'),
     cancel: p.buttons.menu >= 0 ? `${btn(p.buttons.menu, '')} / Esc` : 'Esc',
   };
   if (p.throttleMode === 'trigger') {
@@ -228,7 +231,7 @@ const STEPS: Step[] = [
       `おつかれさまでした！ これで基本操作はすべてです。\n\n` +
       `● ${n.reset}：リセット　● ${n.mode}：アングル / アクロ切替\n` +
       `● C：視点切替（FPV / 追従 / 目視）　● Esc：設定メニュー\n` +
-      `● ${n.tutorial}：このチュートリアルをもう一度\n\n` +
+      `● ${n.tutorial}：このチュートリアルをもう一度　● ${n.demo}：自動操縦のお手本デモ\n\n` +
       `次は番号順に 10 個のゲートを回るレースに挑戦してみましょう。慣れないうちはアングルモード、慣れたらアクロでタイムを縮めましょう。`,
   },
 ];
@@ -238,6 +241,8 @@ const OFFERED_KEY = 'fpvdronesim.tutorialOffered';
 export class Tutorial {
   active = false;
   offering = false;
+  /** called when the pilot chooses to watch the demo from the welcome dialog */
+  onDemo: () => void = () => {};
   private index = 0;
   private doneAt = -1;
   private progress = 0;
@@ -287,11 +292,15 @@ export class Tutorial {
       <div class="panel">
         <h1>FPV Drone Sim へようこそ</h1>
         <p class="hint">はじめての方は、チュートリアルで基本操作を練習しましょう。<br><span class="w-later"></span></p>
-        <div class="footer"><button class="w-skip"></button><button class="w-start primary"></button></div>
+        <div class="footer"><button class="w-skip"></button><span><button class="w-demo"></button> <button class="w-start primary"></button></span></div>
       </div>`;
     document.body.append(this.welcome);
     (this.welcome.querySelector('.w-start') as HTMLElement).addEventListener('click', () => this.start());
     (this.welcome.querySelector('.w-skip') as HTMLElement).addEventListener('click', () => this.dismissOffer());
+    (this.welcome.querySelector('.w-demo') as HTMLElement).addEventListener('click', () => {
+      this.dismissOffer();
+      this.onDemo();
+    });
   }
 
   /** Shows the welcome dialog on the very first visit. */
@@ -307,12 +316,13 @@ export class Tutorial {
   /** Updates the welcome dialog's button labels for the current input device. */
   private renderWelcome(): void {
     const n = names(this.h.input);
-    const key = `${n.next}|${n.cancel}|${n.tutorial}`;
+    const key = `${n.next}|${n.cancel}|${n.tutorial}|${n.demo}`;
     if (key === this.welcomeKey) return;
     this.welcomeKey = key;
     const q = (s: string) => this.welcome.querySelector(s) as HTMLElement;
     q('.w-start').textContent = `チュートリアルを始める (${n.next})`;
     q('.w-skip').textContent = `スキップ (${n.cancel})`;
+    q('.w-demo').textContent = `デモを見る (${n.demo})`;
     q('.w-later').textContent = `あとからでも ${n.tutorial} や設定メニューの「ヘルプ」タブでいつでも始められます。`;
   }
 
@@ -390,6 +400,10 @@ export class Tutorial {
     if (this.offering) {
       if (a === 'next' || a === 'tutorial') this.start();
       else if (a === 'menu') this.dismissOffer();
+      else if (a === 'demo') {
+        this.dismissOffer();
+        this.onDemo();
+      }
       return true;
     }
     if (!this.active) return false;

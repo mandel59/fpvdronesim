@@ -14,6 +14,7 @@ const KEY_ACTIONS: Record<string, Action> = {
   Enter: 'next',
   NumpadEnter: 'next',
   KeyT: 'tutorial',
+  KeyG: 'demo',
 };
 
 const FLIGHT_KEYS = new Set(['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']);
@@ -143,6 +144,16 @@ export class InputManager {
 
   resetKeyboardThrottle(): void {
     this.kb.throttle = 0;
+  }
+
+  setKeyboardThrottle(v: number): void {
+    this.kb.throttle = clamp(v, 0, 1);
+  }
+
+  /** True while any keyboard flight key is held. */
+  anyFlightKey(): boolean {
+    for (const k of this.keys) if (FLIGHT_KEYS.has(k)) return true;
+    return false;
   }
 
   /** Vibrates the active controller if supported and enabled (strength 0..1). */

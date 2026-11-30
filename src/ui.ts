@@ -24,6 +24,7 @@ const ACTION_LABEL: Record<ButtonAction, string> = {
   pause: '一時停止',
   mute: 'サウンド オン/オフ',
   tutorial: 'チュートリアル 開始/終了',
+  demo: 'デモ（自動操縦） 開始/終了',
 };
 
 const CH_LABEL: Record<Channel, string> = { throttle: 'スロットル', yaw: 'ヨー', pitch: 'ピッチ', roll: 'ロール' };
@@ -58,6 +59,7 @@ export class SettingsUI {
   root: HTMLElement;
   open = false;
   onStartTutorial: () => void = () => {};
+  onStartDemo: () => void = () => {};
   private refreshers: (() => void)[] = [];
   private live: (() => void)[] = [];
   private detect: Detect | null = null;
@@ -544,18 +546,20 @@ export class SettingsUI {
       ['P', '一時停止'],
       ['N', 'モーター音 オン / オフ'],
       ['T', 'チュートリアル 開始 / 終了'],
+      ['G', 'デモ（自動操縦） 開始 / 終了'],
       ['Esc / Tab', '設定メニュー'],
     ];
     const tutBtn = this.button('チュートリアルを開始 (T)', () => this.onStartTutorial(), 'primary');
+    const demoBtn = this.button('デモを見る (G)', () => this.onStartDemo());
     const t = el('table', { className: 'help' });
     for (const [k, v] of rows) t.append(el('tr', {}, [el('td', {}, [el('kbd', { textContent: k })]), el('td', { textContent: v })]));
     return el('div', {}, [
-      el('div', { className: 'row' }, [tutBtn]),
+      el('div', { className: 'row' }, [tutBtn, demoBtn]),
       t,
       el('p', {
         className: 'hint',
         textContent:
-          'ゲームパッド（標準配置）: 左スティック = スロットル（上に倒した量）/ヨー、右スティック = ピッチ/ロール。A 次へ/決定、B リセット、X モード切替、Y 視点、RB 一時停止、Start 設定、Back チュートリアル。1 つのボタンには 1 つの役割だけが割り当たります。スロットル方式は「操作」タブでトリガー（RT）や全範囲にも変更できます。' +
+          'ゲームパッド（標準配置）: 左スティック = スロットル（上に倒した量）/ヨー、右スティック = ピッチ/ロール。A 次へ/決定、B リセット、X モード切替、Y 視点、RB 一時停止、Start 設定、Back チュートリアル、LB デモ。1 つのボタンには 1 つの役割だけが割り当たります。スロットル方式は「操作」タブでトリガー（RT）や全範囲にも変更できます。' +
           'RC 送信機は USB ジョイスティックモード (EdgeTX: USB → Joystick) で接続し、「検出」で各スティックを割り当ててください。リセットからスロットルを下げるとアームされます。番号付きゲートを順番に通過し、緑に光るのが次のゲートです。',
       }),
     ]);
