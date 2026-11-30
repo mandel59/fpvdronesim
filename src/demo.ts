@@ -33,7 +33,8 @@ export class DemoMode {
   start(): void {
     if (!this.active) this.savedBest = this.h.race.best;
     this.h.resetDrone();
-    this.autopilot.reset();
+    // fly a curve from the pad into the first gate rather than cutting across to the loop
+    this.autopilot.reset(this.h.quad.pos);
     this.h.quad.armed = true;
     this.active = true;
     this.crashedAt = -1;

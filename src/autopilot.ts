@@ -14,6 +14,10 @@ import type { Gate } from './race';
  * polyline with tangent, curvature and a speed profile limited by lateral and
  * longitudinal acceleration.
  *
+ * Entry: when started from the pad (reset(startPos)), a separate Hermite curve leads from the
+ * take-off point into the first gate with the loop's tangent and speed there, then hands over to
+ * the loop. Without it the drone starts far off the loop and weaves its way onto it.
+ *
  * Tracking: closest point on the path -> desired velocity (path speed along the
  * tangent + cross-track correction) -> desired acceleration (centripetal
  * feed-forward + velocity feedback) -> thrust vector -> attitude -> body rates.
@@ -51,8 +55,12 @@ export class Autopilot {
   maxRate = 14;
 
   readonly path: PathPoint[] = [];
+  /** take-off -> first gate, flown before the loop (empty when not started from a point) */
+  readonly entry: PathPoint[] = [];
   private gatesRef: Gate[] | null = null;
   private idx = -1;
+  private entryIdx = 0;
+  private entryFrom: Vector3 | null = null;
   /** integral of vertical velocity error (m/s^2), absorbs unmodelled thrust loss */
   private vertI = 0;
   private opts: AutopilotOptions;
@@ -73,10 +81,54 @@ export class Autopilot {
     this.opts = { maxSpeed: 18, latAccel: 12, accel: 10, decel: 12, ...opts };
   }
 
-  /** Forget the tracking state (call after a reset). */
-  reset(): void {
+  /**
+   * Forget the tracking state (call after a reset).
+   * @param startPos where the drone starts (e.g. the pad): fly an entry curve from there into the
+   *   first gate instead of cutting across to the loop
+   */
+  reset(startPos?: Vector3): void {
     this.idx = -1;
     this.vertI = 0;
+    this.entry.length = 0;
+    this.entryIdx = 0;
+    this.entryFrom = startPos ? startPos.clone() : null;
+  }
+
+  /** Hermite curve from the start (climbing out) into gate 0 along the loop tangent there. */
+  private buildEntry(from: Vector3): void {
+    const end = this.path[0];
+    const p0 = from.clone().add(new Vector3(0, 1.2, 0));
+    const p1 = end.p;
+    const L = p0.distanceTo(p1);
+    const toGate = new Vector3().subVectors(p1, p0);
+    toGate.y = 0;
+    const t0 = toGate.lengthSq() > 1e-6 ? toGate.normalize().multiplyScalar(L) : end.t.clone().multiplyScalar(L);
+    const t1 = end.t.clone().multiplyScalar(L);
+    const M = Math.max(40, Math.round(L * 4));
+    const e = this.entry;
+    e.length = 0;
+    for (let j = 0; j <= M; j++) {
+      const u = j / M, u2 = u * u, u3 = u2 * u;
+      const p = new Vector3()
+        .addScaledVector(p0, 2 * u3 - 3 * u2 + 1)
+        .addScaledVector(t0, u3 - 2 * u2 + u)
+        .addScaledVector(p1, -2 * u3 + 3 * u2)
+        .addScaledVector(t1, u3 - u2);
+      e.push({ p, t: new Vector3(), k: new Vector3(), v: 0, seg: -1 });
+    }
+    const at = (i: number) => e[Math.max(0, Math.min(e.length - 1, i))];
+    for (let i = 0; i < e.length; i++) at(i).t.subVectors(at(i + 1).p, at(i - 1).p).normalize();
+    for (let i = 0; i < e.length; i++) {
+      const ds = at(i + 1).p.distanceTo(at(i - 1).p);
+      at(i).k.subVectors(at(i + 1).t, at(i - 1).t).divideScalar(Math.max(ds, 1e-6));
+    }
+    // speed: from standstill, curvature-limited, arriving at the loop's speed at gate 0
+    const { maxSpeed, latAccel, accel, decel } = this.opts;
+    for (const pt of e) pt.v = Math.min(maxSpeed, Math.sqrt(latAccel / Math.max(pt.k.length(), 1e-6)));
+    e[e.length - 1].v = Math.min(e[e.length - 1].v, end.v);
+    for (let i = e.length - 2; i >= 0; i--) e[i].v = Math.min(e[i].v, Math.sqrt(e[i + 1].v ** 2 + 2 * decel * e[i].p.distanceTo(e[i + 1].p)));
+    e[0].v = Math.min(e[0].v, 2);
+    for (let i = 1; i < e.length; i++) e[i].v = Math.min(e[i].v, Math.sqrt(e[i - 1].v ** 2 + 2 * accel * e[i].p.distanceTo(e[i - 1].p)));
   }
 
   private build(gates: Gate[]): void {
@@ -151,14 +203,38 @@ export class Autopilot {
       this.build(gates);
       this.idx = -1;
     }
-    const pt = this.locate(quad.pos, nextGate);
-    // small lookahead on the reference so the drone leads the turn
-    const N = this.path.length;
-    const ahead = this.path[(this.idx + 6) % N];
+    if (this.entryFrom) {
+      this.buildEntry(this.entryFrom);
+      this.entryFrom = null;
+    }
+    let pt: PathPoint, ahead: PathPoint;
+    if (this.entry.length) {
+      // follow the entry curve; hand over to the loop at its end or once gate 0 is behind us
+      const e = this.entry;
+      let best = this.entryIdx, bestD = Infinity;
+      for (let j = this.entryIdx; j < Math.min(e.length, this.entryIdx + 40); j++) {
+        const d = e[j].p.distanceToSquared(quad.pos);
+        if (d < bestD) { bestD = d; best = j; }
+      }
+      this.entryIdx = best;
+      if (best >= e.length - 2 || nextGate !== 0) {
+        this.entry.length = 0;
+        this.idx = 0; // gate 0 on the loop
+      }
+    }
+    if (this.entry.length) {
+      pt = this.entry[this.entryIdx];
+      ahead = this.entry[Math.min(this.entry.length - 1, this.entryIdx + 3)];
+    } else {
+      pt = this.locate(quad.pos, nextGate);
+      // small lookahead on the reference so the drone leads the turn
+      ahead = this.path[(this.idx + 6) % this.path.length];
+    }
 
     // desired velocity: along the path + cross-track correction.
     // Slow down while far from the path (e.g. right after take-off) so it can converge before a gate.
     const err = this._acc.subVectors(pt.p, quad.pos);
+    const errY = err.y;
     const vRef = pt.v / (1 + err.length() / 1.5);
     const vDes = this._vDes.copy(ahead.t).multiplyScalar(vRef);
     vDes.x += err.x * this.posGain;
@@ -170,7 +246,8 @@ export class Autopilot {
     acc.addScaledVector(this._up.subVectors(vDes, quad.vel), this.velGain);
     const sp = quad.vel.length();
     acc.addScaledVector(quad.vel, ((0.03 * sp + 0.1) * quad.dragScale) / quad.mass);
-    this.vertI = Math.max(-4, Math.min(12, this.vertI + (vDes.y - quad.vel.y) * 4 * dt));
+    // integrate only in the air and near the path height: winding up during take-off overshoots the climb
+    if (!quad.grounded && Math.abs(errY) < 1) this.vertI = Math.max(-4, Math.min(12, this.vertI + (vDes.y - quad.vel.y) * 4 * dt));
     acc.y += this.vertI;
     const al = acc.length();
     if (al > this.maxAccel) acc.multiplyScalar(this.maxAccel / al);
