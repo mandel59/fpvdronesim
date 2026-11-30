@@ -369,6 +369,8 @@ function measureHover(dt: number): void {
   hover.stable += dt;
   if (hover.stable > 2) hover.value = hover.avg;
 }
+// saved records only (demo laps never count)
+ui.bestLap = (id) => bestLaps.get(id);
 ui.hoverMeasurement = () => (isFinite(hover.value) ? { mixer: hover.value, live: hover.stable > 2 } : null);
 
 let last = performance.now();

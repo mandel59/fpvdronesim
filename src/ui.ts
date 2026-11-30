@@ -1,4 +1,6 @@
-import { courseById } from './courses';
+import { COURSES, courseById, DEFAULT_COURSE_ID, lapLength } from './courses';
+import { fmtTime } from './hud';
+import { airDensityRatio } from './quad';
 import type { InputManager } from './input';
 import { actualRate } from './rates';
 import { fcThrottle, fcThrottleInverse, thrMidForMixer, type ThrottleLimitType } from './fc';
@@ -197,6 +199,8 @@ export class SettingsUI {
   open = false;
   onStartTutorial: () => void = () => {};
   onStartDemo: () => void = () => {};
+  /** best lap on a course (seconds, Infinity when none), provided by the app */
+  bestLap: (courseId: string) => number = () => Infinity;
   private refreshers: (() => void)[] = [];
   private live: (() => void)[] = [];
   private detect: Detect | null = null;
@@ -337,6 +341,7 @@ export class SettingsUI {
       ['スロットル', this.buildThrottle()],
       ['レート', this.buildRates()],
       ['機体', this.buildQuad()],
+      ['コース', this.buildCourse()],
       ['シミュレーション', this.buildSim()],
       ['映像', this.buildVideo()],
       ['画面表示', this.buildOsd()],
@@ -362,8 +367,15 @@ export class SettingsUI {
     const footer = el('div', { className: 'footer' }, [
       this.button('すべて初期化', () => {
         if (!confirm('すべての設定を初期値に戻しますか？')) return;
+        const courseBefore = this.s.courseId;
         // in place: controls keep references to nested objects (rates, fc, quad, ...)
         replaceInPlace(this.s as unknown as Record<string, unknown>, defaultSettings() as unknown as Record<string, unknown>);
+        if (this.s.courseId !== courseBefore) {
+          // a different course needs a new world
+          saveSettings(this.s);
+          location.reload();
+          return;
+        }
         this.refreshAll();
         this.changed();
       }),
@@ -1058,6 +1070,49 @@ export class SettingsUI {
     ]);
   }
 
+  /** Course choice and information. Switching rebuilds the world, so the page reloads. */
+  private buildCourse(): HTMLElement {
+    const page = el('div');
+    page.append(
+      this.select(
+        'コース',
+        COURSES.map((c) => [c.id, c.name] as [string, string]),
+        () => this.s.courseId,
+        (id) => {
+          if (id === this.s.courseId) return;
+          this.s.courseId = id;
+          saveSettings(this.s);
+          location.reload();
+        },
+        () => DEFAULT_COURSE_ID,
+      ),
+      el('p', { className: 'hint', textContent: 'コースを切り替えると、ページを再読み込みして新しいコースを読み込みます。' }),
+    );
+    const info = el('table', { className: 'help' });
+    page.append(info);
+    this.refreshers.push(() => {
+      const c = courseById(this.s.courseId);
+      const best = this.bestLap(c.id);
+      const rows: [string, string][] = [
+        ['名前', c.name],
+        ['説明', c.description],
+        ['標高', `${c.elevation} m（空気の密度 海面の ${Math.round(airDensityRatio(c.elevation) * 100)}%）`],
+        ['ゲート数', `${c.gates.length}`],
+        ['1 周の距離', `約 ${Math.round(lapLength(c))} m（ゲートを結んだ長さ）`],
+        ['最も高いゲート', `下端 ${Math.max(...c.gates.map((g) => g.bottom))} m`],
+        ['ベストラップ', isFinite(best) ? fmtTime(best) : 'まだ記録がありません'],
+      ];
+      info.replaceChildren(...rows.map(([k, v]) => el('tr', {}, [el('td', { textContent: k }), el('td', { textContent: v })])));
+    });
+    page.append(
+      el('p', {
+        className: 'hint',
+        textContent: '空気の密度は標高と飛行高度で決まり（国際標準大気）、推力・空気抵抗・消費電流が変わります。',
+      }),
+    );
+    return page;
+  }
+
   private buildSim(): HTMLElement {
     const m = this.s.sim;
     return el('div', {}, [
@@ -1083,13 +1138,6 @@ export class SettingsUI {
       this.slider('クラッシュ速度', 2, 25, 0.5, () => m.crashSpeed, (v) => (m.crashSpeed = v), (v) => `${v} m/s`, () => this.D.sim.crashSpeed),
       this.checkbox('バッテリー消耗・電圧降下', () => m.battery, (v) => (m.battery = v), () => this.D.sim.battery),
       this.slider('乱気流', 0, 2, 0.05, () => m.turbulence, (v) => (m.turbulence = v), (v) => v.toFixed(2), () => this.D.sim.turbulence),
-      el('p', {
-        className: 'hint',
-        textContent: (() => {
-          const c = courseById(this.s.courseId);
-          return `コース：${c.name}（標高 ${c.elevation} m）。空気の密度は標高と飛行高度で決まり（国際標準大気）、推力・空気抵抗・消費電流が変わります。`;
-        })(),
-      }),
       el('h3', { textContent: 'サウンド' }),
       this.checkbox('モーター音', () => this.s.audio.enabled, (v) => (this.s.audio.enabled = v), () => this.D.audio.enabled),
       this.slider('音量', 0, 1, 0.05, () => this.s.audio.volume, (v) => (this.s.audio.volume = v), (v) => `${Math.round(v * 100)}%`, () => this.D.audio.volume),

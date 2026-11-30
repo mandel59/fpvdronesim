@@ -58,6 +58,17 @@ export const COURSES: Course[] = [
 
 export const DEFAULT_COURSE_ID = COURSES[0].id;
 
+/** Length of one lap on the ground plan: gate to gate, back to the first (m). */
+export function lapLength(course: Course): number {
+  const g = course.gates;
+  let d = 0;
+  for (let i = 0; i < g.length; i++) {
+    const a = g[i], b = g[(i + 1) % g.length];
+    d += Math.hypot(b.x - a.x, b.z - a.z);
+  }
+  return d;
+}
+
 /** The course with that id, or the default course when it is unknown (e.g. removed). */
 export function courseById(id: string): Course {
   return COURSES.find((c) => c.id === id) ?? COURSES[0];
