@@ -240,7 +240,8 @@ const ACRO_STEPS: Step[] = [
       `● アングル：スティックの倒し量 = 機体の傾き。離すと水平に戻る\n` +
       `● アクロ：スティックの倒し量 = 回転する速さ。離すとその角度のまま止まる\n\n` +
       `アクロでは「少し倒して、傾いたら反対に少し当てて止める」を自分でやります。そのかわり、宙返りなど自由な飛行ができます。` +
-      `この「アクロ編」では、アクロで離陸から旋回、ゲート、着地までを練習します。モードはいつでも ${n.mode} で切り替えられます。`,
+      `この「アクロ編」では、アクロで離陸から旋回、ゲート、着地までを練習します。モードはいつでも ${n.mode} で切り替えられます。\n` +
+      `アングルモードから復習したいときは、上の「アングル編へ」でいつでも戻れます。`,
   },
   {
     title: 'アクロで離陸',
@@ -349,6 +350,7 @@ export class Tutorial {
   private warnEl: HTMLElement;
   private bar: HTMLElement;
   private nextEl: HTMLButtonElement;
+  private courseEl: HTMLButtonElement;
   private welcome: HTMLElement;
   private lastSource = '';
 
@@ -358,7 +360,7 @@ export class Tutorial {
     this.panel.className = 'hidden';
     this.panel.innerHTML = `
       <div class="tut-head"><span class="tut-step"></span><span class="tut-title"></span>
-        <button class="tut-skip" title="この課題を飛ばす">スキップ</button><button class="tut-end">終了</button></div>
+        <button class="tut-course"></button><button class="tut-skip" title="この課題を飛ばす">スキップ</button><button class="tut-end">終了</button></div>
       <div class="tut-text"></div>
       <div class="tut-tip"></div>
       <div class="tut-warn hidden"></div>
@@ -376,6 +378,8 @@ export class Tutorial {
     this.nextEl.addEventListener('click', () => this.next());
     q('.tut-skip').addEventListener('click', () => this.goto(this.index + 1));
     q('.tut-end').addEventListener('click', () => this.stop());
+    this.courseEl = q('.tut-course');
+    this.courseEl.addEventListener('click', () => this.switchCourse(this.otherCourse));
 
     this.welcome = document.createElement('div');
     this.welcome.id = 'welcome';
@@ -470,6 +474,17 @@ export class Tutorial {
     return this.active ? { crash: false, battery: false } : null;
   }
 
+  private get otherCourse(): TutorialCourseId {
+    return this.course === 'angle' ? 'acro' : 'angle';
+  }
+
+  /** Jumps to the start of another course without leaving the tutorial. */
+  switchCourse(c: TutorialCourseId): void {
+    if (!this.active) return this.start(c);
+    this.course = c;
+    this.goto(0);
+  }
+
   private get steps(): Step[] {
     return TUTORIAL_COURSES[this.course].steps;
   }
@@ -550,6 +565,8 @@ export class Tutorial {
     const n = names(this.h.input);
     this.lastSource = n.device;
     this.stepEl.textContent = `${TUTORIAL_COURSES[this.course].name} ${this.index + 1} / ${this.steps.length}`;
+    this.courseEl.textContent = `${TUTORIAL_COURSES[this.otherCourse].name}へ`;
+    this.courseEl.title = `${TUTORIAL_COURSES[this.otherCourse].name}の最初から始める`;
     this.titleEl.textContent = st.title;
     this.textEl.textContent = st.text(n);
     this.tipEl.textContent = st.tip ? `ヒント：${st.tip(n)}` : '';
