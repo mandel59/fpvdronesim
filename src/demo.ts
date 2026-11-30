@@ -1,7 +1,20 @@
 import type { Vector3 } from 'three';
 import { Autopilot } from './autopilot';
 import type { InputManager } from './input';
-import type { Quad } from './quad';
+import { speedForTilt, type Quad } from './quad';
+
+/** How much further than the camera tilt the quad leans at cruise: the view looks a little below
+ * the horizon, so the ground ahead stays in frame (as pilots fly). */
+export const DEMO_EXTRA_TILT = 10;
+
+/**
+ * Demo top speed: the level-flight speed whose forward lean is the camera tilt + DEMO_EXTRA_TILT,
+ * so the FPV view points where the quad is going (a low-tilt beginner camera means a slow demo).
+ */
+export function demoCruiseSpeed(quad: Quad, cameraTiltDeg: number): number {
+  const v = speedForTilt(quad, ((cameraTiltDeg + DEMO_EXTRA_TILT) * Math.PI) / 180);
+  return Math.max(5, Math.min(22, v));
+}
 import type { Gate, RaceTracker } from './race';
 
 export interface DemoHost {
@@ -13,6 +26,8 @@ export interface DemoHost {
   flash: (msg: string) => void;
   /** throttle-channel value that makes the FC output this mixer throttle */
   throttleToStick: (out: number) => number;
+  /** FPV camera uptilt of the airframe (deg) */
+  cameraTilt: () => number;
 }
 
 /**
@@ -21,6 +36,10 @@ export interface DemoHost {
  */
 export class DemoMode {
   active = false;
+  /** top speed of the current run (m/s) */
+  get cruiseSpeed(): number {
+    return this.autopilot.maxSpeed;
+  }
   /** throttle the autopilot applied on the last step (for the OSD and smooth take-over) */
   throttle = 0;
   private autopilot = new Autopilot();
@@ -33,6 +52,8 @@ export class DemoMode {
   start(): void {
     if (!this.active) this.savedBest = this.h.race.best;
     this.h.resetDrone();
+    // cruise at the speed this airframe's camera is set up for
+    this.autopilot.maxSpeed = demoCruiseSpeed(this.h.quad, this.h.cameraTilt());
     // fly a curve from the pad into the first gate rather than cutting across to the loop
     this.autopilot.reset(this.h.quad.pos);
     this.h.quad.armed = true;

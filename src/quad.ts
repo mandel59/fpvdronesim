@@ -15,6 +15,29 @@ const V_NOMINAL = 15.2;
 /** Current of one motor at full throttle on a nominal-voltage pack (A). */
 const MOTOR_FULL_AMPS = 25;
 
+/**
+ * Level-flight speed at which this quad's drag needs exactly `tilt` (rad) of forward lean:
+ * horizontal thrust m g tan(tilt) balances the drag of the airflow on the tilted body (its forward
+ * axis and its top surface, with the quad's own anisotropic drag model). Sea-level density.
+ */
+export function speedForTilt(q: Pick<Quad, 'dragScale' | 'dragLin' | 'dragQuad' | 'mass'>, tilt: number): number {
+  const s = Math.sin(tilt), c = Math.cos(tilt);
+  const horizontalDrag = (v: number) => {
+    const vz = v * c, vy = v * s;
+    const fz = q.dragScale * (q.dragLin.z * vz + q.dragQuad.z * vz * vz);
+    const fy = q.dragScale * (q.dragLin.y * vy + q.dragQuad.y * vy * vy);
+    return fz * c + fy * s;
+  };
+  const need = q.mass * G * Math.tan(tilt);
+  let lo = 0, hi = 80;
+  for (let i = 0; i < 40; i++) {
+    const m = (lo + hi) / 2;
+    if (horizontalDrag(m) < need) lo = m;
+    else hi = m;
+  }
+  return lo;
+}
+
 /** International Standard Atmosphere density relative to sea level (troposphere). */
 export function airDensityRatio(altitude: number): number {
   const h = Math.max(-500, Math.min(11000, altitude));

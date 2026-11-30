@@ -1,6 +1,8 @@
 import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { Autopilot } from '../src/autopilot';
+import { demoCruiseSpeed } from '../src/demo';
+import { PRESETS } from '../src/presets';
 import { CollisionWorld } from '../src/collision';
 import { Quad } from '../src/quad';
 import { RaceTracker } from '../src/race';
@@ -87,5 +89,39 @@ describe('autopilot demo', () => {
     expect(r.quad.crashed).toBe(false);
     expect(r.hardHits).toBe(0);
     expect(r.race.laps.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it.each(PRESETS.map((p) => [p.id, p] as const))('laps at the camera-matched demo speed (%s airframe)', (_id, preset) => {
+    const v = preset.values;
+    const course = COURSES[0];
+    const gates = buildGates(course);
+    const start = courseStart(course);
+    const world = new CollisionWorld();
+    addGateColliders(world, gates);
+    const quad = new Quad({ turbulence: 0.5, battery: true, crash: true, crashSpeed: 9, twr: v.twr, mass: v.mass, dragScale: v.dragScale, motorTau: v.motorTau });
+    quad.reset(start.pos, start.yaw);
+    quad.armed = true;
+    const cruise = demoCruiseSpeed(quad, v.cameraTilt);
+    // a low beginner camera means a slow demo, the standard camera a faster one
+    if (preset.id === 'beginner') expect(cruise).toBeLessThan(12);
+    else expect(cruise).toBeGreaterThan(12);
+    const race = new RaceTracker(gates);
+    const ap = new Autopilot({ maxSpeed: cruise });
+    ap.reset(start.pos);
+    const sp = new Vector3(), prev = new Vector3();
+    let hits = 0, t = 0;
+    while (race.laps.length < 1 && t < 80 && !quad.crashed) {
+      world.broadphase(quad.pos, 4);
+      const thr = ap.compute(quad, gates, race.next, sp, DT);
+      prev.copy(quad.pos);
+      quad.step(DT, thr, sp, world);
+      t += DT;
+      if (quad.lastImpact > 2) hits++;
+      quad.lastImpact = 0;
+      race.update(prev, quad.pos, t);
+    }
+    expect(quad.crashed).toBe(false);
+    expect(hits).toBe(0);
+    expect(race.laps.length).toBe(1);
   });
 });

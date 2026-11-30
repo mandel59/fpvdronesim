@@ -136,6 +136,7 @@ const demo = new DemoMode({
   resetDrone,
   flash: showFlash,
   throttleToStick: (out) => fcThrottleInverse(out, settings.fc),
+  cameraTilt: () => settings.quad.cameraTilt,
 });
 tutorial.onDemo = () => startDemo();
 function startDemo(): void {
@@ -387,10 +388,11 @@ function demoSticks(): typeof _demoSticks {
 
 function demoBanner(): string {
   const pad = input.source === 'gamepad' ? input.getGamepad() : null;
-  if (!pad) return '自動操縦デモ — 矢印 / W・S / A・D キーで操縦を引き継ぎ ・ G で終了 ・ C で視点切替';
+  const head = `自動操縦デモ（巡航 ${Math.round(demo.cruiseSpeed * 3.6)} km/h・カメラ角度 ${settings.quad.cameraTilt}° に合わせた速度）`;
+  if (!pad) return `${head} — 矢印 / W・S / A・D キーで操縦を引き継ぎ ・ G で終了 ・ C で視点切替`;
   const p = input.profileFor(pad);
   const name = (i: number) => (i < 0 ? '' : (pad.mapping === 'standard' && STD_BUTTON_NAMES[i]) || `ボタン${i}`);
-  const parts = ['自動操縦デモ — スティックを動かすと操縦を引き継ぎ'];
+  const parts = [`${head} — スティックを動かすと操縦を引き継ぎ`];
   if (p.buttons.demo >= 0) parts.push(`${name(p.buttons.demo)} で終了`);
   if (p.buttons.view >= 0) parts.push(`${name(p.buttons.view)} で視点切替`);
   return parts.join(' ・ ');

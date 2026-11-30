@@ -88,6 +88,16 @@ export class Autopilot {
     this.opts = { maxSpeed: 18, latAccel: 12, accel: 10, decel: 12, ...opts };
   }
 
+  /** Top speed on the straights (m/s); the path's speed profile is rebuilt with it. */
+  get maxSpeed(): number {
+    return this.opts.maxSpeed;
+  }
+  set maxSpeed(v: number) {
+    if (v === this.opts.maxSpeed) return;
+    this.opts.maxSpeed = v;
+    this.gatesRef = null; // rebuild on the next compute
+  }
+
   /**
    * Forget the tracking state (call after a reset).
    * @param startPos where the drone starts (e.g. the pad): fly an entry curve from there into the
