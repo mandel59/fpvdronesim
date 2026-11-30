@@ -187,7 +187,7 @@ input.onAction = (a) => {
         showFlash('TURTLE OFF');
       } else if (quad.grounded) {
         setTurtle(true); // the HUD shows TURTLE MODE and how to use it
-      } else showFlash('着地してから');
+      } else showFlash('LAND FIRST');
       break;
     case 'view':
       settings.sim.view = VIEWS[(VIEWS.indexOf(settings.sim.view) + 1) % VIEWS.length];
