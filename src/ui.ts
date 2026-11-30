@@ -1,6 +1,6 @@
 import type { InputManager } from './input';
 import { actualRate } from './rates';
-import { hoverThrottle, throttleCurve } from './throttle';
+import { hoverThrottle, midForHover, throttleCurve } from './throttle';
 import {
   BUTTON_ACTIONS,
   CHANNELS,
@@ -470,8 +470,9 @@ export class SettingsUI {
       el('p', {
         className: 'hint',
         textContent:
-          'スティック量 → モーター出力の変換です。エクスポを上げると「中点」付近の変化がゆるやかになり、高度の微調整がしやすくなります。' +
-          '中点はホバリング位置（グラフの点線）に合わせるのが定番です。上限を下げると全開時の出力が抑えられ、パワーが穏やかになります。',
+          'スティック量 → モーター出力の変換です。エクスポを上げると、中点のまわりでカーブが寝て（傾きが 1 − エクスポ になり）、そこでの高度の微調整がしやすくなります。' +
+          'この寝た部分をホバリングするスティック位置に重ねるのが定番で、「中点をホバリング位置に合わせる」はそのための中点（= ホバリング出力 ÷ 上限）を計算します。' +
+          '上限を変えたら押し直してください。上限を下げると全開時の出力が抑えられ、パワーが穏やかになります。',
       }),
       this.slider('中点', 0.05, 0.95, 0.01, () => t.mid, (v) => (t.mid = v), (v) => `${Math.round(v * 100)}%`),
       this.slider('エクスポ', 0, 1, 0.01, () => t.expo, (v) => (t.expo = v), (v) => v.toFixed(2)),
@@ -479,7 +480,12 @@ export class SettingsUI {
     );
     const btns = el('div', { className: 'row' }, [
       this.button('中点をホバリング位置に合わせる', () => {
-        t.mid = Math.round(hoverThrottle(this.s.quad.twr) * 100) / 100;
+        const m = midForHover(hoverThrottle(this.s.quad.twr), t.limit);
+        if (m === null) {
+          alert('上限が低すぎて、スティックの調整範囲内でホバリングできません。上限を上げてください。');
+          return;
+        }
+        t.mid = Math.round(m * 100) / 100;
         this.refreshAll();
         this.changed();
       }),
@@ -543,6 +549,30 @@ export class SettingsUI {
       else g.lineTo(px(x), py(throttleCurve(x, t)));
     }
     g.stroke();
+    // stick position that hovers (curve is monotonic: bisect)
+    let hoverStick: number | null = null;
+    if (throttleCurve(1, t) >= hover) {
+      let lo = 0, hi = 1;
+      for (let i = 0; i < 30; i++) {
+        const mm = (lo + hi) / 2;
+        if (throttleCurve(mm, t) < hover) lo = mm;
+        else hi = mm;
+      }
+      hoverStick = hi;
+      g.strokeStyle = '#fc6';
+      g.setLineDash([2, 3]);
+      g.beginPath();
+      g.moveTo(px(hoverStick), py(hover));
+      g.lineTo(px(hoverStick), py(0));
+      g.stroke();
+      g.setLineDash([]);
+    }
+    // curve mid point
+    g.strokeStyle = '#4fd1ff';
+    g.lineWidth = 1.5;
+    g.beginPath();
+    g.arc(px(t.mid), py(throttleCurve(t.mid, t)), 5, 0, Math.PI * 2);
+    g.stroke();
     // live stick position
     const sx = this.input.sticks.throttle;
     g.fillStyle = '#fff';
@@ -554,7 +584,13 @@ export class SettingsUI {
     g.fillText('出力', 10, 18);
     g.fillText('スティック量 →', W - 96, H - 12);
     g.fillStyle = '#fc6';
-    g.fillText(`ホバリング ${Math.round(hover * 100)}%`, W - 110, py(hover) - 6);
+    g.fillText(
+      hoverStick === null ? `ホバリング出力 ${Math.round(hover * 100)}%（上限が低すぎます）` : `ホバリング: 出力 ${Math.round(hover * 100)}% ← スティック ${Math.round(hoverStick * 100)}%`,
+      10,
+      py(hover) - 6,
+    );
+    g.fillStyle = '#4fd1ff';
+    g.fillText('○ 中点', 10, 34);
   }
 
   private drawRates(): void {

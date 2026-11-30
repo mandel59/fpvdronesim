@@ -22,7 +22,17 @@ export function throttleCurve(stick: number, c: ThrottleCurve): number {
   return out * c.limit;
 }
 
-/** Stick throttle that holds a hover for the given thrust-to-weight ratio (linear curve). */
+/**
+ * Curve mid that puts the flat part of the curve exactly on the hover output.
+ * The curve always passes through (mid, mid * limit) whatever the expo, so mid = hover / limit.
+ * Returns null when the limit is too low to hover inside the adjustable mid range.
+ */
+export function midForHover(hoverOutput: number, limit: number): number | null {
+  const m = hoverOutput / limit;
+  return m > 0.95 ? null : Math.max(0.05, m);
+}
+
+/** Motor command (curve output) that holds a hover for the given thrust-to-weight ratio (linear curve). */
 export function hoverThrottle(twr: number, idle = 0.05): number {
   // thrust curve 0.25u + 0.75u^2 = 1/twr
   const t = 1 / twr;

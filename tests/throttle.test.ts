@@ -1,7 +1,7 @@
 import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { Quad } from '../src/quad';
-import { hoverThrottle, throttleCurve } from '../src/throttle';
+import { hoverThrottle, midForHover, throttleCurve } from '../src/throttle';
 
 describe('throttle curve', () => {
   it('is linear by default', () => {
@@ -28,6 +28,15 @@ describe('throttle curve', () => {
 
   it('scales by limit', () => {
     expect(throttleCurve(1, { mid: 0.5, expo: 0.3, limit: 0.7 })).toBeCloseTo(0.7, 9);
+  });
+
+  it('midForHover puts the curve mid on the hover output for any expo / limit', () => {
+    const hover = hoverThrottle(7);
+    for (const limit of [1, 0.8, 0.6]) {
+      const mid = midForHover(hover, limit)!;
+      for (const expo of [0, 0.5, 1]) expect(throttleCurve(mid, { mid, expo, limit })).toBeCloseTo(hover, 9);
+    }
+    expect(midForHover(hover, 0.25)).toBeNull();
   });
 
   it('hoverThrottle matches the physics', () => {
