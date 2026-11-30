@@ -8,6 +8,7 @@ import { InputManager } from './input';
 import { Quad } from './quad';
 import { RaceTracker } from './race';
 import { loadSettings, saveSettings, type ViewMode } from './settings';
+import { Tutorial } from './tutorial';
 import { SettingsUI } from './ui';
 import { buildWorld, highlightGates, updateWorld } from './world';
 
@@ -74,6 +75,8 @@ function resetDrone(): void {
 
 function applySettings(): void {
   quad.configure({ ...settings.quad, ...settings.sim });
+  const ov = tutorial.overrides;
+  if (ov) quad.configure(ov);
   fpvCam.rotation.set(THREE.MathUtils.degToRad(settings.quad.cameraTilt), 0, 0);
   world.sun.castShadow = settings.graphics.shadows;
   renderer.setPixelRatio(settings.graphics.pixelRatio);
@@ -94,14 +97,32 @@ function onResize(): void {
 window.addEventListener('resize', onResize);
 
 const ui = new SettingsUI(settings, input, applySettings);
+const tutorial = new Tutorial({
+  quad,
+  settings,
+  race,
+  input,
+  resetDrone,
+  applySettings,
+  chime: () => settings.audio.enabled && audio.chime(settings.audio.volume),
+});
+ui.onStartTutorial = () => {
+  ui.toggle(false);
+  tutorial.start();
+};
 
 input.onAction = (a) => {
+  if (!ui.open && tutorial.handleAction(a)) return;
   if (a === 'menu') {
     ui.toggle();
     return;
   }
   if (ui.open) return;
   switch (a) {
+    case 'tutorial':
+      if (tutorial.active) tutorial.stop();
+      else tutorial.start();
+      break;
     case 'reset':
       resetDrone();
       break;
@@ -186,11 +207,12 @@ function frame(now: number): void {
   const needThrottleDown = !quad.armed && !quad.crashed && input.sticks.throttle >= 0.05;
   if (!quad.armed && !quad.crashed && input.sticks.throttle < 0.05) quad.armed = true;
 
-  const running = !paused && !ui.open;
+  const running = !paused && !ui.open && !tutorial.offering;
   if (running) {
     stepPhysics(dt);
     if (quad.armed) flightTime += dt;
   }
+  tutorial.update(dt, running);
 
   // visuals
   droneRoot.position.copy(quad.pos);
@@ -257,10 +279,12 @@ function frame(now: number): void {
     inputSource: input.source === 'gamepad' ? 'PAD' : 'KEY',
     fps,
     soundHint: settings.audio.enabled && !audio.started,
+    sticks: tutorial.active || settings.sim.showSticks ? input.sticks : null,
   });
 }
 
 applySettings();
 resetDrone();
-if (import.meta.env.DEV) Object.assign(window, { __sim: { quad, settings, race, fpvCam, world, scene, model, audio } });
+tutorial.offerIfFirstVisit();
+if (import.meta.env.DEV) Object.assign(window, { __sim: { quad, settings, race, fpvCam, world, scene, model, audio, tutorial } });
 requestAnimationFrame(frame);

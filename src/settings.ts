@@ -16,6 +16,27 @@ export type ThrottleMode = 'absolute' | 'spring' | 'trigger';
 export type ButtonAction = 'reset' | 'mode' | 'view' | 'menu' | 'pause' | 'mute';
 export const BUTTON_ACTIONS: ButtonAction[] = ['reset', 'mode', 'view', 'menu', 'pause', 'mute'];
 
+/** Button names in the W3C standard gamepad mapping (Xbox layout). */
+export const STD_BUTTON_NAMES: Record<number, string> = {
+  0: 'A',
+  1: 'B',
+  2: 'X',
+  3: 'Y',
+  4: 'LB',
+  5: 'RB',
+  6: 'LT',
+  7: 'RT',
+  8: 'Back',
+  9: 'Start',
+  10: 'L3',
+  11: 'R3',
+  12: '↑',
+  13: '↓',
+  14: '←',
+  15: '→',
+  16: 'Home',
+};
+
 export interface AxisMap {
   axis: number;
   invert: boolean;
@@ -58,6 +79,7 @@ export interface Settings {
     battery: boolean;
     turbulence: number;
     maxAngle: number;
+    showSticks: boolean;
   };
   graphics: {
     shadows: boolean;
@@ -162,6 +184,7 @@ export function defaultSettings(): Settings {
       battery: true,
       turbulence: 0.5,
       maxAngle: 55,
+      showSticks: false,
     },
     graphics: {
       shadows: true,

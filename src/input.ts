@@ -1,7 +1,7 @@
 import type { Sticks } from './controller';
 import { BUTTON_ACTIONS, CHANNELS, defaultProfileFor, saveSettings, type ButtonAction, type Channel, type InputProfile, type Settings } from './settings';
 
-export type Action = ButtonAction;
+export type Action = ButtonAction | 'next' | 'tutorial';
 
 const KEY_ACTIONS: Record<string, Action> = {
   KeyR: 'reset',
@@ -11,6 +11,9 @@ const KEY_ACTIONS: Record<string, Action> = {
   Tab: 'menu',
   KeyP: 'pause',
   KeyN: 'mute',
+  Enter: 'next',
+  NumpadEnter: 'next',
+  KeyT: 'tutorial',
 };
 
 const FLIGHT_KEYS = new Set(['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']);
@@ -29,7 +32,13 @@ export class InputManager {
 
   constructor(private settings: Settings) {
     window.addEventListener('keydown', (e) => {
-      if ((e.target as HTMLElement | null)?.closest?.('input, select, textarea') && e.code !== 'Escape') return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest?.('input, select, textarea') && e.code !== 'Escape') return;
+      // let a focused button handle Enter/Space itself (avoids double activation)
+      if (target?.closest?.('button') && (e.code === 'Enter' || e.code === 'Space')) {
+        target.blur();
+        if (e.code === 'Enter') return;
+      }
       if (FLIGHT_KEYS.has(e.code) || e.code === 'Tab') e.preventDefault();
       if (!e.repeat && KEY_ACTIONS[e.code]) this.onAction(KEY_ACTIONS[e.code]);
       this.keys.add(e.code);

@@ -26,6 +26,8 @@ export interface HudInfo {
   inputSource: string;
   fps: number;
   soundHint: boolean;
+  /** stick positions to visualize (Mode 2 layout), or null to hide */
+  sticks: { throttle: number; yaw: number; pitch: number; roll: number } | null;
 }
 
 function fmtTime(t: number): string {
@@ -63,6 +65,41 @@ export class Hud {
     g.strokeText(s, x, y);
     g.fillStyle = color;
     g.fillText(s, x, y);
+  }
+
+  /** Two gimbal boxes: left = throttle (vertical) / yaw, right = pitch / roll. */
+  private drawSticks(s: NonNullable<HudInfo['sticks']>, cx: number, cy: number): void {
+    const g = this.ctx;
+    const k = this.scale;
+    const size = 64 * k;
+    const gap = 64 * k;
+    const boxes: [number, number, number, string, string][] = [
+      [cx - gap / 2 - size, s.yaw, s.throttle * 2 - 1, 'スロットル', 'ヨー'],
+      [cx + gap / 2, s.roll, s.pitch, 'ピッチ', 'ロール'],
+    ];
+    for (const [x, sx, sy, vLabel, hLabel] of boxes) {
+      const y = cy - size / 2;
+      g.fillStyle = 'rgba(0,0,0,0.35)';
+      g.strokeStyle = 'rgba(255,255,255,0.6)';
+      g.lineWidth = 1.5 * k;
+      g.beginPath();
+      g.roundRect(x, y, size, size, 8 * k);
+      g.fill();
+      g.stroke();
+      g.strokeStyle = 'rgba(255,255,255,0.2)';
+      g.beginPath();
+      g.moveTo(x + size / 2, y + 4 * k);
+      g.lineTo(x + size / 2, y + size - 4 * k);
+      g.moveTo(x + 4 * k, y + size / 2);
+      g.lineTo(x + size - 4 * k, y + size / 2);
+      g.stroke();
+      const r = size / 2 - 8 * k;
+      g.fillStyle = '#4fd1ff';
+      g.beginPath();
+      g.arc(x + size / 2 + sx * r, y + size / 2 - sy * r, 6 * k, 0, Math.PI * 2);
+      g.fill();
+      this.text(`${vLabel}・${hLabel}`, x + size / 2, y + size + 12 * k, 'center', 11, '#ddd');
+    }
   }
 
   draw(h: HudInfo): void {
@@ -132,6 +169,7 @@ export class Hud {
     } else if (h.needThrottleDown) {
       this.text('スロットルを下げるとアーム', W / 2, H / 2 - 50 * k, 'center', 22, blink ? '#fc6' : '#fff');
     }
+    if (h.sticks) this.drawSticks(h.sticks, W / 2, H - pad - 70 * k);
     if (h.soundHint) this.text('クリックまたはキー入力でサウンド開始', W / 2, H - pad - line * 2, 'center', 14, '#ccc');
     if (h.paused) this.text('PAUSED', W / 2, H / 2 + 60 * k, 'center', 32, '#9ef');
     if (h.flash && h.flashAge < 2.5) {

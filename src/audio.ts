@@ -122,6 +122,26 @@ export class MotorAudio {
     this.noiseGain.gain.setTargetAtTime(Math.min(0.5, 0.25 * avg + 0.006 * p.speed), t, 0.05);
   }
 
+  /** Two-tone "success" chime. */
+  chime(volume: number): void {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running' || volume <= 0) return;
+    const t = ctx.currentTime;
+    [880, 1318.5].forEach((f, i) => {
+      const o = ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.value = f;
+      const g = ctx.createGain();
+      const t0 = t + i * 0.12;
+      g.gain.setValueAtTime(0, t0);
+      g.gain.linearRampToValueAtTime(0.25 * volume, t0 + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.35);
+      o.connect(g).connect(ctx.destination);
+      o.start(t0);
+      o.stop(t0 + 0.4);
+    });
+  }
+
   /** Short thump/crunch; strength in m/s of impact speed. */
   impact(strength: number, volume: number): void {
     const ctx = this.ctx;

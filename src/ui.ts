@@ -6,6 +6,7 @@ import {
   defaultSettings,
   INPUT_PRESETS,
   saveSettings,
+  STD_BUTTON_NAMES,
   type ButtonAction,
   type Channel,
   type InputProfile,
@@ -20,27 +21,6 @@ const ACTION_LABEL: Record<ButtonAction, string> = {
   menu: '設定メニュー',
   pause: '一時停止',
   mute: 'サウンド オン/オフ',
-};
-
-/** Button names in the W3C standard gamepad mapping (Xbox layout). */
-const STD_BUTTON_NAMES: Record<number, string> = {
-  0: 'A',
-  1: 'B',
-  2: 'X',
-  3: 'Y',
-  4: 'LB',
-  5: 'RB',
-  6: 'LT',
-  7: 'RT',
-  8: 'Back',
-  9: 'Start',
-  10: 'L3',
-  11: 'R3',
-  12: '↑',
-  13: '↓',
-  14: '←',
-  15: '→',
-  16: 'Home',
 };
 
 const CH_LABEL: Record<Channel, string> = { throttle: 'スロットル', yaw: 'ヨー', pitch: 'ピッチ', roll: 'ロール' };
@@ -74,6 +54,7 @@ interface Detect {
 export class SettingsUI {
   root: HTMLElement;
   open = false;
+  onStartTutorial: () => void = () => {};
   private refreshers: (() => void)[] = [];
   private live: (() => void)[] = [];
   private detect: Detect | null = null;
@@ -528,6 +509,7 @@ export class SettingsUI {
     return el('div', {}, [
       this.select('フライトモード', [['acro', 'アクロ (Rate)'], ['angle', 'アングル (自動水平)']], () => m.mode, (v) => (m.mode = v)),
       this.slider('アングル最大傾き', 20, 85, 1, () => m.maxAngle, (v) => (m.maxAngle = v), (v) => `${v}°`),
+      this.checkbox('スティック位置を表示', () => m.showSticks, (v) => (m.showSticks = v)),
       this.select('視点', [['fpv', 'FPV'], ['chase', '追従'], ['los', '目視 (LOS)']], () => m.view, (v) => (m.view = v)),
       this.checkbox('クラッシュ判定', () => m.crash, (v) => (m.crash = v)),
       this.slider('クラッシュ速度', 2, 25, 0.5, () => m.crashSpeed, (v) => (m.crashSpeed = v), (v) => `${v} m/s`),
@@ -554,11 +536,14 @@ export class SettingsUI {
       ['C', '視点切替 (FPV / 追従 / 目視)'],
       ['P', '一時停止'],
       ['N', 'モーター音 オン / オフ'],
+      ['T', 'チュートリアル 開始 / 終了'],
       ['Esc / Tab', '設定メニュー'],
     ];
+    const tutBtn = this.button('チュートリアルを開始 (T)', () => this.onStartTutorial(), 'primary');
     const t = el('table', { className: 'help' });
     for (const [k, v] of rows) t.append(el('tr', {}, [el('td', {}, [el('kbd', { textContent: k })]), el('td', { textContent: v })]));
     return el('div', {}, [
+      el('div', { className: 'row' }, [tutBtn]),
       t,
       el('p', {
         className: 'hint',
