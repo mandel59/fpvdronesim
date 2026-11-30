@@ -2,7 +2,7 @@ import type { InputManager } from './input';
 import { actualRate } from './rates';
 import { fcThrottle, fcThrottleInverse, thrMidForMixer, type ThrottleLimitType } from './fc';
 import { stickForMixer, throttlePath } from './throttlePath';
-import { CURVE_POINTS, isMonotone, linearCurve, txThrottle } from './transmitter';
+import { CURVE_POINTS, isMonotone, linearCurve, txExpo, txThrottle } from './transmitter';
 import {
   BUTTON_ACTIONS,
   CHANNELS,
@@ -494,7 +494,6 @@ export class SettingsUI {
     });
     page.append(el('div', { className: 'row' }, [el('label', { textContent: 'キャリブレーション' }), calBtn, clearCal]));
     page.append(this.slider('デッドバンド', 0, 0.25, 0.005, () => this.prof().deadband, (v) => (this.prof().deadband = v), (v) => v.toFixed(3), () => this.profDefault().deadband));
-    page.append(this.buildTx());
 
     // button assignments
     page.append(el('h3', { textContent: 'ボタン割り当て' }));
@@ -641,27 +640,6 @@ export class SettingsUI {
     for (const p of pads) if (p) sel.append(el('option', { value: String(p.index), textContent: `${p.index}: ${p.id}` }));
     sel.value = String(this.s.input.gamepadIndex);
     if (sel.selectedIndex < 0) sel.value = '-1';
-  }
-
-  /** Transmitter-side shaping (EdgeTX expo + 5-point throttle curve), stored per controller. */
-  private buildTx(): HTMLElement {
-    const box = el('div');
-    box.append(
-      el('h3', { textContent: '送信機（EdgeTX 相当）' }),
-      el('p', {
-        className: 'hint',
-        textContent:
-          '送信機の中でチャンネルを送り出す前に行う加工です（このコントローラー専用に保存。キーボードには適用されません）。' +
-          'エクスポは k·x³ + (1−k)·x、スロットルは 5 点カーブです。点をドラッグして調整できます。',
-      }),
-    );
-    const axes: ['roll' | 'pitch' | 'yaw', string][] = [['roll', 'ロール'], ['pitch', 'ピッチ'], ['yaw', 'ヨー']];
-    for (const [ax, name] of axes) {
-      box.append(this.slider(`エクスポ ${name}`, 0, 100, 1, () => this.prof().tx.expo[ax], (v) => (this.prof().tx.expo[ax] = v), (v) => `${v}%`, () => this.profDefault().tx.expo[ax]));
-    }
-
-    box.append(el('p', { className: 'hint', textContent: 'スロットルのカーブは「スロットル」タブで、FC 側の設定と合わせて調整します。' }));
-    return box;
   }
 
   /**
@@ -878,59 +856,115 @@ export class SettingsUI {
     canvas.addEventListener('pointercancel', end);
   }
 
+  /**
+   * Stick -> ① transmitter expo (per controller) -> ② FC Actual Rates -> rotation rate.
+   * Like the throttle tab, each setting stays where it lives on real gear, but the composite is shown.
+   */
   private buildRates(): HTMLElement {
     const page = el('div');
-    page.append(el('p', { className: 'hint', textContent: 'Betaflight の Actual Rates 形式です（アクロモード時に有効。ヨーは全モード）。' }));
-    const axes: ['roll' | 'pitch' | 'yaw', string][] = [['roll', 'ロール'], ['pitch', 'ピッチ'], ['yaw', 'ヨー']];
-    for (const [ax, name] of axes) {
-      const r = this.s.rates;
-      page.append(
-        el('h3', { textContent: name }),
-        this.slider('センター感度', 10, 400, 5, () => r[ax].center, (v) => (r[ax].center = v), (v) => `${v}°/s`, () => this.D.rates[ax].center),
-        this.slider('最大レート', 100, 1800, 10, () => r[ax].max, (v) => (r[ax].max = v), (v) => `${v}°/s`, () => this.D.rates[ax].max),
-        this.slider('エクスポ', 0, 1, 0.01, () => r[ax].expo, (v) => (r[ax].expo = v), (v) => v.toFixed(2), () => this.D.rates[ax].expo),
-      );
-    }
-    this.rateCanvas = el('canvas', { width: 360, height: 220, className: 'ratecurve' });
+    page.append(
+      el('p', {
+        className: 'hint',
+        textContent:
+          'スティック → ① 送信機（EdgeTX）のエクスポ → ② FC（Betaflight）の Actual Rates → 回転速度 の順に加工されます。' +
+          '① はコントローラーごと、② は機体の設定として保存されます。グラフは両方を合成した結果です。',
+      }),
+    );
+    const notes = el('p', { className: 'hint warn' });
+    page.append(notes);
+    this.rateCanvas = el('canvas', { width: 700, height: 240, className: 'ratecurve' });
     page.append(this.rateCanvas);
 
+    const axes: ['roll' | 'pitch' | 'yaw', string][] = [['roll', 'ロール'], ['pitch', 'ピッチ'], ['yaw', 'ヨー']];
+    const cols: HTMLElement[] = [];
+    for (const [ax, name] of axes) {
+      const r = this.s.rates;
+      const col = el('div', { className: 'col' }, [
+        el('h3', { textContent: name }),
+        this.slider('① 送信機 エクスポ', 0, 100, 1, () => this.prof().tx.expo[ax], (v) => (this.prof().tx.expo[ax] = v), (v) => `${v}%`, () => this.profDefault().tx.expo[ax]),
+        this.slider('② センター感度', 10, 400, 5, () => r[ax].center, (v) => (r[ax].center = v), (v) => `${v}°/s`, () => this.D.rates[ax].center),
+        this.slider('② 最大レート', 100, 1800, 10, () => r[ax].max, (v) => (r[ax].max = v), (v) => `${v}°/s`, () => this.D.rates[ax].max),
+        this.slider('② エクスポ', 0, 1, 0.01, () => r[ax].expo, (v) => (r[ax].expo = v), (v) => v.toFixed(2), () => this.D.rates[ax].expo),
+      ]);
+      cols.push(col);
+    }
+    page.append(el('div', { className: 'pair three' }, cols));
+
+    this.live.push(() => {
+      if (!this.rateCanvas.offsetParent) return;
+      const pad = this.input.getGamepad();
+      const n: string[] = [];
+      if (!pad) n.push('コントローラー未接続：① 送信機エクスポはキーボードには適用されません。');
+      else if (pad.mapping !== 'standard')
+        n.push('RC 送信機を接続中：送信機本体のエクスポやカーブはすでに反映されているので、① は 0 のままにするのがおすすめです（二重にかかります）。');
+      if (this.s.sim.mode === 'angle') n.push('いまはアングルモード：ロール・ピッチの ② レートは効きません（スティック量で傾き角が決まります）。ヨーと ① は効きます。');
+      notes.textContent = n.join(' ');
+      this.drawRates();
+    });
     return page;
   }
 
   private drawRates(): void {
     const c = this.rateCanvas;
-    if (!c) return;
+    if (!c || !c.offsetParent) return;
     const g = c.getContext('2d')!;
-    const W = c.width, H = c.height;
+    const W = c.width, H = c.height, m = PLOT_M;
+    const pad = this.input.getGamepad();
+    const tx = pad ? this.prof().tx : null;
+    const rates = this.s.rates;
+    const maxR = Math.max(rates.roll.max, rates.pitch.max, rates.yaw.max, 200);
+    const px = (x: number) => m + x * (W - 2 * m);
+    const py = (y: number) => H - m - (y / maxR) * (H - 2 * m);
     g.clearRect(0, 0, W, H);
     g.fillStyle = '#111a';
     g.fillRect(0, 0, W, H);
-    const maxR = Math.max(this.s.rates.roll.max, this.s.rates.pitch.max, this.s.rates.yaw.max, 200);
     g.strokeStyle = '#444';
+    g.lineWidth = 1;
     g.beginPath();
     for (let i = 0; i <= 4; i++) {
-      g.moveTo((i / 4) * W, 0);
-      g.lineTo((i / 4) * W, H);
+      g.moveTo(px(i / 4), py(0));
+      g.lineTo(px(i / 4), py(maxR));
+      g.moveTo(px(0), py((maxR * i) / 4));
+      g.lineTo(px(1), py((maxR * i) / 4));
     }
     g.stroke();
-    const cols: [keyof Settings['rates'], string][] = [['roll', '#f66'], ['pitch', '#6f6'], ['yaw', '#69f']];
-    for (const [ax, col] of cols) {
-      g.strokeStyle = col;
-      g.lineWidth = 2;
-      g.beginPath();
-      for (let i = 0; i <= 100; i++) {
-        const x = i / 100;
-        const y = actualRate(x, this.s.rates[ax]);
-        const px = x * W, py = H - (y / maxR) * (H - 10) - 5;
-        if (i === 0) g.moveTo(px, py);
-        else g.lineTo(px, py);
+    const axes: [keyof Settings['rates'], string, string][] = [['roll', '#f66', 'ロール'], ['pitch', '#6f6', 'ピッチ'], ['yaw', '#69f', 'ヨー']];
+    const composite = (ax: keyof Settings['rates'], x: number) => actualRate(tx ? txExpo(x, tx.expo[ax]) : x, rates[ax]);
+    axes.forEach(([ax, col, name], k) => {
+      const curve = (f: (x: number) => number, dash: number[]) => {
+        g.strokeStyle = col;
+        g.setLineDash(dash);
+        g.beginPath();
+        for (let i = 0; i <= 120; i++) {
+          const x = i / 120;
+          if (i === 0) g.moveTo(px(x), py(f(x)));
+          else g.lineTo(px(x), py(f(x)));
+        }
+        g.stroke();
+      };
+      // FC rates alone (dashed) when the transmitter expo changes the result
+      if (tx && tx.expo[ax] > 0) {
+        g.lineWidth = 1;
+        curve((x) => actualRate(x, rates[ax]), [4, 4]);
       }
-      g.stroke();
-    }
+      g.lineWidth = 2;
+      curve((x) => composite(ax, x), []);
+      g.setLineDash([]);
+      // live stick (absolute deflection, before the transmitter)
+      const raw = pad ? Math.abs(this.input.channelValue(pad, ax)) : Math.abs(this.input.sticks[ax]);
+      g.fillStyle = col;
+      g.beginPath();
+      g.arc(px(raw), py(composite(ax, raw)), 4, 0, Math.PI * 2);
+      g.fill();
+      g.font = '12px sans-serif';
+      g.fillText(`${name} 最大 ${Math.round(composite(ax, 1))}°/s`, 12, 36 + k * 16);
+    });
     g.fillStyle = '#ccc';
     g.font = '12px sans-serif';
-    g.fillText(`${maxR}°/s`, 4, 14);
-    g.fillText('スティック量 →', W - 90, H - 6);
+    g.fillText(`${maxR}°/s`, 12, 18);
+    g.textAlign = 'right';
+    g.fillText(tx ? '実線 = ①+② 合成 / 点線 = ② のみ　スティック量 →' : 'スティック量 →', W - 12, H - 14);
+    g.textAlign = 'left';
   }
 
   private buildQuad(): HTMLElement {

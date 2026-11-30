@@ -200,6 +200,12 @@ button.reset:disabled {
   opacity: 0.25;
   cursor: default;
 }
+.hint.warn {
+  color: #fc6;
+}
+.hint:empty {
+  display: none;
+}
 canvas.curveedit {
   cursor: ns-resize;
   touch-action: none;
@@ -239,6 +245,20 @@ canvas.curveedit {
 }
 .pair .row .val {
   width: 38px;
+}
+.pair.three > .col {
+  flex: 1 1 200px;
+}
+.pair.three .row {
+  flex-wrap: wrap;
+  row-gap: 0;
+  margin: 2px 0 8px;
+}
+.pair.three .row label {
+  width: 100%;
+}
+.pair.three .row .val {
+  width: 56px;
 }
 .flow {
   margin: 6px 0;
