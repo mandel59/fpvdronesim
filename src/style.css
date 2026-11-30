@@ -221,6 +221,9 @@ canvas.curveedit {
   color: #aab;
   line-height: 1.6;
 }
+.hint.pre {
+  white-space: pre-line;
+}
 .ratecurve {
   display: block;
   margin-top: 10px;
