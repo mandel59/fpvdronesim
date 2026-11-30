@@ -271,9 +271,10 @@ export function defaultSettings(): Settings {
       shadows: true,
       pixelRatio: Math.min(2, globalThis.devicePixelRatio ?? 1),
     },
+    // off by default, like Betaflight's OSD elements
     osd: {
-      horizon: true,
-      sidebars: true,
+      horizon: false,
+      sidebars: false,
     },
     video: {
       stabilizer: 'off',
