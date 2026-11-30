@@ -455,7 +455,8 @@ function frame(now: number): void {
     paused,
     // like Betaflight's OSD: the throttle channel (after the transmitter), not the motor command
     throttle: demo.active ? fcThrottleInverse(demo.throttle, settings.fc) : input.sticks.throttle,
-    speed: quad.vel.length(),
+    hSpeed: settings.osd.hSpeed ? Math.hypot(quad.vel.x, quad.vel.z) : null,
+    vSpeed: settings.osd.vSpeed ? quad.vel.y : null,
     speedUnit: settings.osd.speedUnit,
     altitude: quad.pos.y,
     voltage: b.voltage,

@@ -1025,8 +1025,14 @@ export class SettingsUI {
       }),
       this.checkbox('サイドバー', () => this.s.osd.sidebars, (x) => (this.s.osd.sidebars = x), () => this.D.osd.sidebars),
       el('p', { className: 'hint', textContent: '人工水平儀を読むときの基準になる、左右の目盛りです。FPV 視点で表示されます。' }),
+      this.checkbox('水平速度（H.S）', () => this.s.osd.hSpeed, (x) => (this.s.osd.hSpeed = x), () => this.D.osd.hSpeed),
+      this.checkbox('垂直速度（V.S）', () => this.s.osd.vSpeed, (x) => (this.s.osd.vSpeed = x), () => this.D.osd.vSpeed),
+      el('p', {
+        className: 'hint',
+        textContent: 'DJI のゴーグルと同じく、水平方向の速さ（H.S）と上昇・下降の速さ（V.S、↑ 上昇 / ↓ 下降、m/s）を分けて表示します。',
+      }),
       this.select<SpeedUnit>(
-        '速度の単位',
+        '水平速度の単位',
         [
           ['kmh', 'km/h'],
           ['ms', 'm/s'],

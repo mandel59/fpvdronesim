@@ -124,7 +124,11 @@ export interface Settings {
     horizon: boolean;
     /** horizon sidebars */
     sidebars: boolean;
-    /** speed readout unit */
+    /** horizontal speed readout (H.S) */
+    hSpeed: boolean;
+    /** vertical speed readout (V.S) */
+    vSpeed: boolean;
+    /** horizontal speed unit */
     speedUnit: SpeedUnit;
   };
   video: {
@@ -288,6 +292,8 @@ export function defaultSettings(): Settings {
     osd: {
       horizon: false,
       sidebars: false,
+      hSpeed: true,
+      vSpeed: true,
       speedUnit: 'kmh',
     },
     video: {

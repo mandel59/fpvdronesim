@@ -6,8 +6,10 @@ export interface HudInfo {
   needThrottleDown: boolean;
   paused: boolean;
   throttle: number;
-  /** ground speed (m/s) */
-  speed: number;
+  /** horizontal (ground) speed in m/s, or null to hide */
+  hSpeed: number | null;
+  /** vertical speed in m/s (+ up), or null to hide */
+  vSpeed: number | null;
   speedUnit: 'kmh' | 'ms';
   altitude: number;
   voltage: number;
@@ -237,10 +239,14 @@ export class Hud {
       this.text('BATT ∞', W - pad, pad, 'right', 18);
     }
 
-    // bottom-left: throttle & speed
-    this.text(`THR ${Math.round(h.throttle * 100)}%`, pad, H - pad - line, 'left', 20);
-    const speed = h.speedUnit === 'ms' ? `${h.speed.toFixed(1)} m/s` : `${Math.round(h.speed * 3.6)} km/h`;
-    this.text(speed, pad, H - pad, 'left', 20);
+    // bottom-left, DJI style: throttle, horizontal speed (H.S), vertical speed (V.S, always m/s)
+    const rows = [`THR ${Math.round(h.throttle * 100)}%`];
+    if (h.hSpeed !== null) rows.push(`H.S ${h.speedUnit === 'ms' ? `${h.hSpeed.toFixed(1)} m/s` : `${Math.round(h.hSpeed * 3.6)} km/h`}`);
+    if (h.vSpeed !== null) {
+      const v = Math.abs(h.vSpeed) < 0.05 ? 0 : h.vSpeed;
+      rows.push(`V.S ${v > 0 ? '↑' : v < 0 ? '↓' : ' '}${Math.abs(v).toFixed(1)} m/s`);
+    }
+    rows.forEach((r, i) => this.text(r, pad, H - pad - line * (rows.length - 1 - i), 'left', 20));
 
     // bottom-right: altitude & time
     this.text(`ALT ${h.altitude.toFixed(1)}m`, W - pad, H - pad - line, 'right', 20);
