@@ -1,5 +1,6 @@
 import type { InputManager } from './input';
 import { actualRate } from './rates';
+import { hoverThrottle, throttleCurve } from './throttle';
 import {
   BUTTON_ACTIONS,
   CHANNELS,
@@ -66,6 +67,7 @@ export class SettingsUI {
   private calibrating = false;
   private statusEl!: HTMLElement;
   private rateCanvas!: HTMLCanvasElement;
+  private thrCanvas!: HTMLCanvasElement;
   private padSelect!: HTMLSelectElement;
   private placeholder: InputProfile = INPUT_PRESETS.gamepad.profile();
   private lastPadId = '';
@@ -461,7 +463,98 @@ export class SettingsUI {
     }
     this.rateCanvas = el('canvas', { width: 360, height: 220, className: 'ratecurve' });
     page.append(this.rateCanvas);
+
+    const t = this.s.throttle;
+    page.append(
+      el('h3', { textContent: 'スロットル' }),
+      el('p', {
+        className: 'hint',
+        textContent:
+          'スティック量 → モーター出力の変換です。エクスポを上げると「中点」付近の変化がゆるやかになり、高度の微調整がしやすくなります。' +
+          '中点はホバリング位置（グラフの点線）に合わせるのが定番です。上限を下げると全開時の出力が抑えられ、パワーが穏やかになります。',
+      }),
+      this.slider('中点', 0.05, 0.95, 0.01, () => t.mid, (v) => (t.mid = v), (v) => `${Math.round(v * 100)}%`),
+      this.slider('エクスポ', 0, 1, 0.01, () => t.expo, (v) => (t.expo = v), (v) => v.toFixed(2)),
+      this.slider('上限', 0.25, 1, 0.01, () => t.limit, (v) => (t.limit = v), (v) => `${Math.round(v * 100)}%`),
+    );
+    const btns = el('div', { className: 'row' }, [
+      this.button('中点をホバリング位置に合わせる', () => {
+        t.mid = Math.round(hoverThrottle(this.s.quad.twr) * 100) / 100;
+        this.refreshAll();
+        this.changed();
+      }),
+      ' ',
+      this.button('初期値（直線）に戻す', () => {
+        Object.assign(t, defaultSettings().throttle);
+        this.refreshAll();
+        this.changed();
+      }),
+    ]);
+    this.thrCanvas = el('canvas', { width: 360, height: 220, className: 'ratecurve' });
+    page.append(btns, this.thrCanvas);
+    this.live.push(() => this.drawThrottle());
     return page;
+  }
+
+  private drawThrottle(): void {
+    const c = this.thrCanvas;
+    if (!c || !c.isConnected || c.offsetParent === null) return;
+    const g = c.getContext('2d')!;
+    const W = c.width, H = c.height, m = 6;
+    const px = (x: number) => m + x * (W - 2 * m);
+    const py = (y: number) => H - m - y * (H - 2 * m);
+    g.clearRect(0, 0, W, H);
+    g.fillStyle = '#111a';
+    g.fillRect(0, 0, W, H);
+    g.strokeStyle = '#444';
+    g.lineWidth = 1;
+    g.beginPath();
+    for (let i = 0; i <= 4; i++) {
+      g.moveTo(px(i / 4), py(0));
+      g.lineTo(px(i / 4), py(1));
+      g.moveTo(px(0), py(i / 4));
+      g.lineTo(px(1), py(i / 4));
+    }
+    g.stroke();
+    // linear reference
+    g.strokeStyle = '#666';
+    g.setLineDash([2, 4]);
+    g.beginPath();
+    g.moveTo(px(0), py(0));
+    g.lineTo(px(1), py(1));
+    g.stroke();
+    // hover output level
+    const hover = hoverThrottle(this.s.quad.twr);
+    g.strokeStyle = '#fc6';
+    g.setLineDash([6, 4]);
+    g.beginPath();
+    g.moveTo(px(0), py(hover));
+    g.lineTo(px(1), py(hover));
+    g.stroke();
+    g.setLineDash([]);
+    // curve
+    const t = this.s.throttle;
+    g.strokeStyle = '#4fd1ff';
+    g.lineWidth = 2;
+    g.beginPath();
+    for (let i = 0; i <= 100; i++) {
+      const x = i / 100;
+      if (i === 0) g.moveTo(px(x), py(throttleCurve(x, t)));
+      else g.lineTo(px(x), py(throttleCurve(x, t)));
+    }
+    g.stroke();
+    // live stick position
+    const sx = this.input.sticks.throttle;
+    g.fillStyle = '#fff';
+    g.beginPath();
+    g.arc(px(sx), py(throttleCurve(sx, t)), 5, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#ccc';
+    g.font = '12px sans-serif';
+    g.fillText('出力', 10, 18);
+    g.fillText('スティック量 →', W - 96, H - 12);
+    g.fillStyle = '#fc6';
+    g.fillText(`ホバリング ${Math.round(hover * 100)}%`, W - 110, py(hover) - 6);
   }
 
   private drawRates(): void {

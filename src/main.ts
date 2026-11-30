@@ -8,6 +8,7 @@ import { fmtTime, Hud } from './hud';
 import { InputManager } from './input';
 import { Quad } from './quad';
 import { RaceTracker } from './race';
+import { throttleCurve } from './throttle';
 import { loadSettings, saveSettings, STD_BUTTON_NAMES, type ButtonAction, type ViewMode } from './settings';
 import { Tutorial } from './tutorial';
 import { SettingsUI } from './ui';
@@ -177,7 +178,7 @@ function stepPhysics(dt: number): void {
     if (demo.active) throttle = demo.control(h, rateSp);
     else {
       rateSetpoint(input.sticks, quad, settings, rateSp);
-      throttle = input.sticks.throttle;
+      throttle = throttleCurve(input.sticks.throttle, settings.throttle);
     }
     prevPos.copy(quad.pos);
     quad.step(h, throttle, rateSp, world.collision);
@@ -323,7 +324,7 @@ function frame(now: number): void {
     crashed: quad.crashed,
     needThrottleDown,
     paused,
-    throttle: demo.active ? demo.throttle : input.sticks.throttle,
+    throttle: demo.active ? demo.throttle : throttleCurve(input.sticks.throttle, settings.throttle),
     speedKmh: quad.vel.length() * 3.6,
     altitude: quad.pos.y,
     voltage: b.voltage,

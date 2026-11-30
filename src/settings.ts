@@ -1,4 +1,5 @@
 import type { RateAxis } from './rates';
+import type { ThrottleCurve } from './throttle';
 
 export type FlightMode = 'acro' | 'angle';
 export type ViewMode = 'fpv' | 'chase' | 'los';
@@ -82,6 +83,7 @@ export interface Settings {
     profiles: Record<string, InputProfile>;
   };
   rates: Record<'roll' | 'pitch' | 'yaw', RateAxis>;
+  throttle: ThrottleCurve;
   quad: {
     mass: number;
     twr: number;
@@ -202,6 +204,7 @@ export function defaultSettings(): Settings {
       pitch: { center: 70, max: 670, expo: 0.54 },
       yaw: { center: 70, max: 540, expo: 0.3 },
     },
+    throttle: { mid: 0.5, expo: 0, limit: 1 },
     quad: {
       mass: 0.65,
       twr: 7,
