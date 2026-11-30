@@ -188,6 +188,18 @@ table.map td {
   gap: 8px;
   margin: 3px 0;
 }
+button.reset {
+  flex: none;
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1;
+}
+button.reset:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
 canvas.curveedit {
   cursor: ns-resize;
   touch-action: none;

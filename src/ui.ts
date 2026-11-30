@@ -6,6 +6,7 @@ import { CURVE_POINTS, isMonotone, linearCurve, txThrottle } from './transmitter
 import {
   BUTTON_ACTIONS,
   CHANNELS,
+  defaultProfileFor,
   defaultSettings,
   INPUT_PRESETS,
   assignButton,
@@ -235,7 +236,36 @@ export class SettingsUI {
   }
 
   // ---------------------------------------------------------------- widgets
-  private slider(label: string, min: number, max: number, step: number, get: () => number, set: (v: number) => void, fmt = (v: number) => String(v)): HTMLElement {
+  /**
+   * "↺" button that puts one setting back to its default. Disabled while the value already is the default.
+   * Returns an empty text node when no default is given.
+   */
+  private resetButton<T>(label: string, get: () => T, set: (v: T) => void, def: (() => T) | undefined, fmt: (v: T) => string): Node {
+    if (!def) return document.createTextNode('');
+    const b = el('button', { className: 'reset', textContent: '↺' });
+    b.addEventListener('click', () => {
+      set(def());
+      this.refreshAll();
+      this.changed();
+    });
+    this.live.push(() => {
+      const same = get() === def();
+      b.disabled = same;
+      b.title = same ? `${label}: 初期値です` : `${label} を初期値（${fmt(def())}）に戻す`;
+    });
+    return b;
+  }
+
+  private slider(
+    label: string,
+    min: number,
+    max: number,
+    step: number,
+    get: () => number,
+    set: (v: number) => void,
+    fmt = (v: number) => String(v),
+    def?: () => number,
+  ): HTMLElement {
     const input = el('input', { type: 'range', min: String(min), max: String(max), step: String(step) });
     const val = el('span', { className: 'val' });
     const refresh = () => {
@@ -249,20 +279,24 @@ export class SettingsUI {
       this.changed();
     });
     this.refreshers.push(refresh);
-    return el('div', { className: 'row' }, [el('label', { textContent: label }), input, val]);
+    return el('div', { className: 'row' }, [el('label', { textContent: label }), input, val, this.resetButton(label, get, set, def, fmt)]);
   }
 
-  private checkbox(label: string, get: () => boolean, set: (v: boolean) => void): HTMLElement {
+  private checkbox(label: string, get: () => boolean, set: (v: boolean) => void, def?: () => boolean): HTMLElement {
     const input = el('input', { type: 'checkbox' });
     this.refreshers.push(() => (input.checked = get()));
     input.addEventListener('change', () => {
       set(input.checked);
       this.changed();
     });
-    return el('div', { className: 'row' }, [el('label', { textContent: label }), input]);
+    return el('div', { className: 'row' }, [
+      el('label', { textContent: label }),
+      input,
+      this.resetButton(label, get, set, def, (v) => (v ? 'オン' : 'オフ')),
+    ]);
   }
 
-  private select<T extends string>(label: string, options: [T, string][], get: () => T, set: (v: T) => void): HTMLElement {
+  private select<T extends string>(label: string, options: [T, string][], get: () => T, set: (v: T) => void, def?: () => T): HTMLElement {
     const sel = el('select');
     for (const [v, t] of options) sel.append(el('option', { value: v, textContent: t }));
     this.refreshers.push(() => (sel.value = get()));
@@ -270,7 +304,19 @@ export class SettingsUI {
       set(sel.value as T);
       this.changed();
     });
-    return el('div', { className: 'row' }, [el('label', { textContent: label }), sel]);
+    const name = (v: T) => options.find(([o]) => o === v)?.[1] ?? v;
+    return el('div', { className: 'row' }, [el('label', { textContent: label }), sel, this.resetButton(label, get, set, def, name)]);
+  }
+
+  /** Defaults of the global settings (fresh each call; cheap). */
+  private get D(): Settings {
+    return defaultSettings();
+  }
+
+  /** Default profile for the connected controller (what it would get on first connection). */
+  private profDefault(): InputProfile {
+    const pad = this.input.getGamepad();
+    return pad ? defaultProfileFor(pad) : INPUT_PRESETS.gamepad.profile();
   }
 
   private button(text: string, onClick: () => void, cls = ''): HTMLButtonElement {
@@ -333,7 +379,7 @@ export class SettingsUI {
       this.refreshAll();
     });
     page.append(
-      this.select('入力', [['auto', 'ゲームパッド/送信機 (接続時)'], ['keyboard', 'キーボードのみ']], () => this.s.input.source, (v) => (this.s.input.source = v)),
+      this.select('入力', [['auto', 'ゲームパッド/送信機 (接続時)'], ['keyboard', 'キーボードのみ']], () => this.s.input.source, (v) => (this.s.input.source = v), () => this.D.input.source),
       el('div', { className: 'row' }, [el('label', { textContent: 'デバイス' }), this.padSelect]),
     );
     const devInfo = el('div', { className: 'hint' });
@@ -373,6 +419,7 @@ export class SettingsUI {
           this.prof().throttleMode = v;
           this.refreshAll();
         },
+        () => this.profDefault().throttleMode,
       ),
     );
 
@@ -446,7 +493,7 @@ export class SettingsUI {
       this.changed();
     });
     page.append(el('div', { className: 'row' }, [el('label', { textContent: 'キャリブレーション' }), calBtn, clearCal]));
-    page.append(this.slider('デッドバンド', 0, 0.25, 0.005, () => this.prof().deadband, (v) => (this.prof().deadband = v), (v) => v.toFixed(3)));
+    page.append(this.slider('デッドバンド', 0, 0.25, 0.005, () => this.prof().deadband, (v) => (this.prof().deadband = v), (v) => v.toFixed(3), () => this.profDefault().deadband));
     page.append(this.buildTx());
 
     // button assignments
@@ -454,9 +501,10 @@ export class SettingsUI {
     const btable = el('table', { className: 'map' });
     for (const a of BUTTON_ACTIONS) {
       const lbl = el('span');
+      const btnName = (i: number) => (i >= 0 ? `Button ${i}${STD_BUTTON_NAMES[i] ? ` (${STD_BUTTON_NAMES[i]})` : ''}` : 'なし');
       this.refreshers.push(() => {
         const i = this.prof().buttons[a];
-        lbl.textContent = i >= 0 ? `Button ${i}${STD_BUTTON_NAMES[i] ? ` (${STD_BUTTON_NAMES[i]})` : ''}` : 'なし';
+        lbl.textContent = btnName(i);
       });
       const det = this.button('検出', () => this.startDetect({ kind: 'button', target: a }));
       const clr = this.button('解除', () => {
@@ -464,11 +512,24 @@ export class SettingsUI {
         this.refreshAll();
         this.changed();
       });
-      btable.append(el('tr', {}, [el('td', { textContent: ACTION_LABEL[a] }), el('td', {}, [lbl]), el('td', {}, [det, ' ', clr])]));
+      const rst = this.resetButton(
+        ACTION_LABEL[a],
+        () => this.prof().buttons[a],
+        (v) => {
+          // keep one action per button: the default may take a button another action uses now
+          const removed = assignButton(this.prof().buttons, a, v);
+          this.statusEl.textContent = removed.length
+            ? `${ACTION_LABEL[a]} を初期値に戻しました（${removed.map((r) => ACTION_LABEL[r]).join('、')} からは外れました）`
+            : `${ACTION_LABEL[a]} を初期値に戻しました`;
+        },
+        () => this.profDefault().buttons[a],
+        btnName,
+      );
+      btable.append(el('tr', {}, [el('td', { textContent: ACTION_LABEL[a] }), el('td', {}, [lbl]), el('td', {}, [det, ' ', clr, ' ', rst])]));
     }
     page.append(btable);
 
-    const rumbleRow = this.checkbox('振動（クラッシュ時）', () => this.prof().rumble, (v) => (this.prof().rumble = v));
+    const rumbleRow = this.checkbox('振動（クラッシュ時）', () => this.prof().rumble, (v) => (this.prof().rumble = v), () => this.profDefault().rumble);
     rumbleRow.append(this.button('テスト', () => this.input.rumble(0.8, 300, true)));
     page.append(rumbleRow);
 
@@ -596,7 +657,7 @@ export class SettingsUI {
     );
     const axes: ['roll' | 'pitch' | 'yaw', string][] = [['roll', 'ロール'], ['pitch', 'ピッチ'], ['yaw', 'ヨー']];
     for (const [ax, name] of axes) {
-      box.append(this.slider(`エクスポ ${name}`, 0, 100, 1, () => this.prof().tx.expo[ax], (v) => (this.prof().tx.expo[ax] = v), (v) => `${v}%`));
+      box.append(this.slider(`エクスポ ${name}`, 0, 100, 1, () => this.prof().tx.expo[ax], (v) => (this.prof().tx.expo[ax] = v), (v) => `${v}%`, () => this.profDefault().tx.expo[ax]));
     }
 
     box.append(el('p', { className: 'hint', textContent: 'スロットルのカーブは「スロットル」タブで、FC 側の設定と合わせて調整します。' }));
@@ -685,10 +746,15 @@ export class SettingsUI {
       txCanvas,
       txValues,
       txNote,
-      this.checkbox('なめらか（Smooth）', () => tx()?.thrSmooth ?? false, (v) => {
-        const t = tx();
-        if (t) t.thrSmooth = v;
-      }),
+      this.checkbox(
+        'なめらか（Smooth）',
+        () => tx()?.thrSmooth ?? false,
+        (v) => {
+          const t = tx();
+          if (t) t.thrSmooth = v;
+        },
+        () => this.profDefault().tx.thrSmooth,
+      ),
       el('div', { className: 'row' }, [
         this.button('直線に戻す', () => {
           const t = tx();
@@ -706,8 +772,8 @@ export class SettingsUI {
     fcCol.append(
       el('h3', { textContent: '② FC（Betaflight）スロットル' }),
       fcCanvas,
-      this.slider('thr_mid', 0, 1, 0.01, () => fc.thrMid, (v) => (fc.thrMid = v), (v) => `${Math.round(v * 100)}`),
-      this.slider('thr_expo', 0, 1, 0.01, () => fc.thrExpo, (v) => (fc.thrExpo = v), (v) => `${Math.round(v * 100)}`),
+      this.slider('thr_mid', 0, 1, 0.01, () => fc.thrMid, (v) => (fc.thrMid = v), (v) => `${Math.round(v * 100)}`, () => this.D.fc.thrMid),
+      this.slider('thr_expo', 0, 1, 0.01, () => fc.thrExpo, (v) => (fc.thrExpo = v), (v) => `${Math.round(v * 100)}`, () => this.D.fc.thrExpo),
       this.select<ThrottleLimitType>(
         'throttle_limit_type',
         [
@@ -717,9 +783,10 @@ export class SettingsUI {
         ],
         () => fc.throttleLimitType,
         (v) => (fc.throttleLimitType = v),
+        () => this.D.fc.throttleLimitType,
       ),
-      this.slider('throttle_limit_%', 0.25, 1, 0.01, () => fc.throttleLimitPercent, (v) => (fc.throttleLimitPercent = v), (v) => `${Math.round(v * 100)}`),
-      this.slider('vbat_sag_comp', 0, 1, 0.01, () => fc.vbatSagComp, (v) => (fc.vbatSagComp = v), (v) => `${Math.round(v * 100)}%`),
+      this.slider('throttle_limit_%', 0.25, 1, 0.01, () => fc.throttleLimitPercent, (v) => (fc.throttleLimitPercent = v), (v) => `${Math.round(v * 100)}`, () => this.D.fc.throttleLimitPercent),
+      this.slider('vbat_sag_comp', 0, 1, 0.01, () => fc.vbatSagComp, (v) => (fc.vbatSagComp = v), (v) => `${Math.round(v * 100)}%`, () => this.D.fc.vbatSagComp),
       el('p', {
         className: 'hint',
         textContent:
@@ -819,9 +886,9 @@ export class SettingsUI {
       const r = this.s.rates;
       page.append(
         el('h3', { textContent: name }),
-        this.slider('センター感度', 10, 400, 5, () => r[ax].center, (v) => (r[ax].center = v), (v) => `${v}°/s`),
-        this.slider('最大レート', 100, 1800, 10, () => r[ax].max, (v) => (r[ax].max = v), (v) => `${v}°/s`),
-        this.slider('エクスポ', 0, 1, 0.01, () => r[ax].expo, (v) => (r[ax].expo = v), (v) => v.toFixed(2)),
+        this.slider('センター感度', 10, 400, 5, () => r[ax].center, (v) => (r[ax].center = v), (v) => `${v}°/s`, () => this.D.rates[ax].center),
+        this.slider('最大レート', 100, 1800, 10, () => r[ax].max, (v) => (r[ax].max = v), (v) => `${v}°/s`, () => this.D.rates[ax].max),
+        this.slider('エクスポ', 0, 1, 0.01, () => r[ax].expo, (v) => (r[ax].expo = v), (v) => v.toFixed(2), () => this.D.rates[ax].expo),
       );
     }
     this.rateCanvas = el('canvas', { width: 360, height: 220, className: 'ratecurve' });
@@ -869,12 +936,12 @@ export class SettingsUI {
   private buildQuad(): HTMLElement {
     const q = this.s.quad;
     return el('div', {}, [
-      this.slider('カメラ角度', 0, 70, 1, () => q.cameraTilt, (v) => (q.cameraTilt = v), (v) => `${v}°`),
-      this.slider('視野角 (水平)', 60, 150, 1, () => q.fov, (v) => (q.fov = v), (v) => `${v}°`),
-      this.slider('重量', 0.25, 1.5, 0.01, () => q.mass, (v) => (q.mass = v), (v) => `${Math.round(v * 1000)} g`),
-      this.slider('推力重量比', 2, 14, 0.1, () => q.twr, (v) => (q.twr = v), (v) => v.toFixed(1)),
-      this.slider('モーター応答', 0.005, 0.08, 0.001, () => q.motorTau, (v) => (q.motorTau = v), (v) => `${(v * 1000).toFixed(0)} ms`),
-      this.slider('空気抵抗', 0.3, 2.5, 0.05, () => q.dragScale, (v) => (q.dragScale = v), (v) => `×${v.toFixed(2)}`),
+      this.slider('カメラ角度', 0, 70, 1, () => q.cameraTilt, (v) => (q.cameraTilt = v), (v) => `${v}°`, () => this.D.quad.cameraTilt),
+      this.slider('視野角 (水平)', 60, 150, 1, () => q.fov, (v) => (q.fov = v), (v) => `${v}°`, () => this.D.quad.fov),
+      this.slider('重量', 0.25, 1.5, 0.01, () => q.mass, (v) => (q.mass = v), (v) => `${Math.round(v * 1000)} g`, () => this.D.quad.mass),
+      this.slider('推力重量比', 2, 14, 0.1, () => q.twr, (v) => (q.twr = v), (v) => v.toFixed(1), () => this.D.quad.twr),
+      this.slider('モーター応答', 0.005, 0.08, 0.001, () => q.motorTau, (v) => (q.motorTau = v), (v) => `${(v * 1000).toFixed(0)} ms`, () => this.D.quad.motorTau),
+      this.slider('空気抵抗', 0.3, 2.5, 0.05, () => q.dragScale, (v) => (q.dragScale = v), (v) => `×${v.toFixed(2)}`, () => this.D.quad.dragScale),
     ]);
   }
 
@@ -882,20 +949,20 @@ export class SettingsUI {
     const m = this.s.sim;
     const gr = this.s.graphics;
     return el('div', {}, [
-      this.select('フライトモード', [['acro', 'アクロ (Rate)'], ['angle', 'アングル (自動水平)']], () => m.mode, (v) => (m.mode = v)),
-      this.slider('アングル最大傾き', 20, 85, 1, () => m.maxAngle, (v) => (m.maxAngle = v), (v) => `${v}°`),
-      this.checkbox('スティック位置を表示', () => m.showSticks, (v) => (m.showSticks = v)),
-      this.select('視点', [['fpv', 'FPV'], ['chase', '追従'], ['los', '目視 (LOS)']], () => m.view, (v) => (m.view = v)),
-      this.checkbox('クラッシュ判定', () => m.crash, (v) => (m.crash = v)),
-      this.slider('クラッシュ速度', 2, 25, 0.5, () => m.crashSpeed, (v) => (m.crashSpeed = v), (v) => `${v} m/s`),
-      this.checkbox('バッテリー消耗・電圧降下', () => m.battery, (v) => (m.battery = v)),
-      this.slider('乱気流', 0, 2, 0.05, () => m.turbulence, (v) => (m.turbulence = v), (v) => v.toFixed(2)),
+      this.select('フライトモード', [['acro', 'アクロ (Rate)'], ['angle', 'アングル (自動水平)']], () => m.mode, (v) => (m.mode = v), () => this.D.sim.mode),
+      this.slider('アングル最大傾き', 20, 85, 1, () => m.maxAngle, (v) => (m.maxAngle = v), (v) => `${v}°`, () => this.D.sim.maxAngle),
+      this.checkbox('スティック位置を表示', () => m.showSticks, (v) => (m.showSticks = v), () => this.D.sim.showSticks),
+      this.select('視点', [['fpv', 'FPV'], ['chase', '追従'], ['los', '目視 (LOS)']], () => m.view, (v) => (m.view = v), () => this.D.sim.view),
+      this.checkbox('クラッシュ判定', () => m.crash, (v) => (m.crash = v), () => this.D.sim.crash),
+      this.slider('クラッシュ速度', 2, 25, 0.5, () => m.crashSpeed, (v) => (m.crashSpeed = v), (v) => `${v} m/s`, () => this.D.sim.crashSpeed),
+      this.checkbox('バッテリー消耗・電圧降下', () => m.battery, (v) => (m.battery = v), () => this.D.sim.battery),
+      this.slider('乱気流', 0, 2, 0.05, () => m.turbulence, (v) => (m.turbulence = v), (v) => v.toFixed(2), () => this.D.sim.turbulence),
       el('h3', { textContent: 'グラフィック' }),
-      this.checkbox('影', () => gr.shadows, (v) => (gr.shadows = v)),
-      this.slider('解像度スケール', 0.5, 2, 0.25, () => gr.pixelRatio, (v) => (gr.pixelRatio = v), (v) => `×${v}`),
+      this.checkbox('影', () => gr.shadows, (v) => (gr.shadows = v), () => this.D.graphics.shadows),
+      this.slider('解像度スケール', 0.5, 2, 0.25, () => gr.pixelRatio, (v) => (gr.pixelRatio = v), (v) => `×${v}`, () => this.D.graphics.pixelRatio),
       el('h3', { textContent: 'サウンド' }),
-      this.checkbox('モーター音', () => this.s.audio.enabled, (v) => (this.s.audio.enabled = v)),
-      this.slider('音量', 0, 1, 0.05, () => this.s.audio.volume, (v) => (this.s.audio.volume = v), (v) => `${Math.round(v * 100)}%`),
+      this.checkbox('モーター音', () => this.s.audio.enabled, (v) => (this.s.audio.enabled = v), () => this.D.audio.enabled),
+      this.slider('音量', 0, 1, 0.05, () => this.s.audio.volume, (v) => (this.s.audio.volume = v), (v) => `${Math.round(v * 100)}%`, () => this.D.audio.volume),
     ]);
   }
 
