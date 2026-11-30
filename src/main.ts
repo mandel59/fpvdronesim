@@ -251,6 +251,7 @@ const HINT_ACTIONS: [ButtonAction, string][] = [
   ['tutorial', 'チュートリアル'],
   ['demo', 'デモ'],
   ['menu', '設定'],
+  ['pause', '一時停止'],
   ['reset', 'リセット'],
   ['mode', 'モード'],
   ['view', '視点'],

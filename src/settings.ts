@@ -52,10 +52,10 @@ export const STD_BUTTON_NAMES: Record<number, string> = {
   9: 'Start',
   10: 'L3',
   11: 'R3',
-  12: '↑',
-  13: '↓',
-  14: '←',
-  15: '→',
+  12: '十字↑',
+  13: '十字↓',
+  14: '十字←',
+  15: '十字→',
   16: 'Home',
 };
 
@@ -130,21 +130,45 @@ export interface InputPreset {
 
 const NO_BUTTONS: Record<ButtonAction, number> = { next: -1, reset: -1, mode: -1, view: -1, menu: -1, pause: -1, mute: -1, tutorial: -1, demo: -1 };
 
-/** Default buttons for the W3C "standard" mapping (Xbox names). */
-const STANDARD_BUTTONS: Record<ButtonAction, number> = {
+/**
+ * Default buttons for the W3C "standard" mapping (Xbox names).
+ * Face buttons for what you use while flying, Start / Back like most games, rarely used actions on
+ * the d-pad (the left thumb has to leave the throttle stick, so they are not hit by accident).
+ * The bumpers stay free: index fingers rest on them (and next to RT when it is the throttle).
+ */
+export const STANDARD_BUTTONS: Record<ButtonAction, number> = {
   next: 0, // A
   reset: 1, // B
   mode: 2, // X
   view: 3, // Y
-  pause: 5, // RB
-  demo: 4, // LB
-  tutorial: 8, // Back
-  menu: 9, // Start
-  mute: -1,
+  pause: 9, // Start
+  menu: 8, // Back
+  tutorial: 12, // d-pad up
+  demo: 13, // d-pad down
+  mute: 14, // d-pad left
 };
 
 /** Defaults shipped by earlier versions (A = reset ...), migrated on load. */
 const LEGACY_STANDARD_BUTTONS: Partial<Record<ButtonAction, number>> = { reset: 0, mode: 1, view: 3, menu: 9, pause: 8 };
+
+/** The previous default layout (RB = pause, LB = demo, Back = tutorial, Start = menu). */
+const PREVIOUS_STANDARD_BUTTONS: Record<ButtonAction, number> = {
+  next: 0,
+  reset: 1,
+  mode: 2,
+  view: 3,
+  pause: 5,
+  demo: 4,
+  tutorial: 8,
+  menu: 9,
+  mute: -1,
+};
+
+/** True when every stored binding equals that layout (profiles saved before some actions existed lack those keys). */
+function untouched(btns: Record<string, unknown>, layout: Record<ButtonAction, number>): boolean {
+  const core: ButtonAction[] = ['reset', 'mode', 'view', 'menu', 'pause'];
+  return core.every((a) => a in btns) && Object.entries(btns).every(([a, b]) => !(a in layout) || layout[a as ButtonAction] === b);
+}
 
 export const INPUT_PRESETS: Record<string, InputPreset> = {
   gamepad: {
@@ -275,8 +299,8 @@ export function profileFromSaved(id: string, saved: unknown): InputProfile {
   mergeInto(base as unknown as Record<string, unknown>, saved);
   const btns = (saved as { buttons?: Record<string, unknown> } | null)?.buttons ?? {};
   const legacy = Object.entries(LEGACY_STANDARD_BUTTONS).every(([a, b]) => btns[a] === b);
-  if (legacy) {
-    // untouched old defaults: switch to the new layout (A = next, B = reset, ...)
+  if (legacy || untouched(btns, PREVIOUS_STANDARD_BUTTONS)) {
+    // untouched old defaults: switch to the current layout
     base.buttons = { ...STANDARD_BUTTONS };
   } else {
     // actions added after the profile was saved: don't let their default steal a button already in use

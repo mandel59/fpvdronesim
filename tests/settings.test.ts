@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { defaultSettings, replaceInPlace } from '../src/settings';
+import { assignButton, BUTTON_ACTIONS, defaultSettings, INPUT_PRESETS, profileFromSaved, replaceInPlace, STANDARD_BUTTONS } from '../src/settings';
 
 describe('reset all settings', () => {
   it('keeps nested object identity so controls bound to them keep working', () => {
@@ -20,7 +20,6 @@ describe('reset all settings', () => {
     expect(s.rates.roll.max).toBe(800);
   });
 });
-import { assignButton, BUTTON_ACTIONS, INPUT_PRESETS, profileFromSaved } from '../src/settings';
 
 const STD_ID = 'Xbox Controller (STANDARD GAMEPAD Vendor: 045e Product: 028e)';
 
@@ -58,6 +57,29 @@ describe('button bindings', () => {
     expect(p.buttons.mode).toBe(4);
     expect(p.buttons.next).toBe(-1);
     expect(noDuplicates(p.buttons)).toBe(true);
+  });
+
+  it('keeps the bumpers free and puts rarely used actions on the d-pad', () => {
+    const b = INPUT_PRESETS.gamepad.profile().buttons;
+    expect(Object.values(b)).not.toContain(4); // LB
+    expect(Object.values(b)).not.toContain(5); // RB
+    expect([b.tutorial, b.demo, b.mute].every((x) => x >= 12 && x <= 15)).toBe(true);
+    expect(b.pause).toBe(9); // Start
+    expect(b.menu).toBe(8); // Back
+  });
+
+  it('migrates the untouched previous layout (RB pause, LB demo, Back tutorial)', () => {
+    const prev = { next: 0, reset: 1, mode: 2, view: 3, pause: 5, demo: 4, tutorial: 8, menu: 9, mute: -1 };
+    expect(profileFromSaved(STD_ID, { buttons: prev }).buttons).toEqual(STANDARD_BUTTONS);
+    // saved before the demo action existed
+    const { demo: _d, ...preDemo } = prev;
+    void _d;
+    expect(profileFromSaved(STD_ID, { buttons: preDemo }).buttons).toEqual(STANDARD_BUTTONS);
+  });
+
+  it('keeps a customized previous layout', () => {
+    const custom = { next: 0, reset: 1, mode: 2, view: 4, pause: 5, demo: -1, tutorial: 8, menu: 9, mute: -1 };
+    expect(profileFromSaved(STD_ID, { buttons: custom }).buttons).toEqual(custom);
   });
 
   it('keeps current-format profiles as saved', () => {
