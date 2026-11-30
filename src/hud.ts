@@ -85,6 +85,8 @@ export class Hud {
     g.textBaseline = 'middle';
     g.lineWidth = 3.5 * this.scale;
     g.strokeStyle = 'rgba(0,0,0,0.85)';
+    // round joins: the default miter join pokes sharp spikes out of letters like M, V, A
+    g.lineJoin = 'round';
     g.strokeText(s, x, y);
     g.fillStyle = color;
     g.fillText(s, x, y);
@@ -138,6 +140,7 @@ export class Hud {
     /** draws twice: a dark outline (so it reads on bright sky) then the colour */
     const outline = (draw: () => void, width: number, color: string, border = 3 * k) => {
       g.lineCap = 'round';
+      g.lineJoin = 'round';
       g.strokeStyle = 'rgba(0,0,0,0.85)';
       g.lineWidth = width + border;
       draw();
