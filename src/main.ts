@@ -15,7 +15,7 @@ import { RaceTracker } from './race';
 import { BestLaps } from './records';
 import { fcThrottle, fcThrottleInverse } from './fc';
 import { FLIGHT_MODES, loadSettings, saveSettings, STD_BUTTON_NAMES, type ButtonAction, type FlightMode, type ViewMode } from './settings';
-import { Tutorial } from './tutorial';
+import { Tutorial, type TutorialCourseId } from './tutorial';
 import { SettingsUI } from './ui';
 import { buildWorld, highlightGates, updateWorld } from './world';
 
@@ -142,13 +142,14 @@ function startDemo(): void {
   paused = false;
   demo.start();
 }
-function startTutorial(): void {
+/** Starts a tutorial course (default: angle until it is done, then acro). */
+function startTutorial(course?: TutorialCourseId): void {
   demo.stop();
-  tutorial.start();
+  tutorial.start(course);
 }
-ui.onStartTutorial = () => {
+ui.onStartTutorial = (course) => {
   ui.toggle(false);
-  startTutorial();
+  startTutorial(course);
 };
 ui.onStartDemo = () => {
   ui.toggle(false);

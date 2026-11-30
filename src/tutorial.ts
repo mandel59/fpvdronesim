@@ -104,7 +104,17 @@ interface Step {
   mode?: FlightMode;
   /** objective progress 0..1 (1 = done) */
   check?: (h: TutorialHost, s: StepState, dt: number) => number;
+  /** last step of a course: "next" starts this course instead of ending */
+  nextCourse?: TutorialCourseId;
 }
+
+export type TutorialCourseId = 'angle' | 'acro';
+
+/** Tilt from level (rad). */
+function tilt(q: Quad): number {
+  return Math.acos(Math.max(-1, Math.min(1, q.upInBody(_up).y)));
+}
+const _up = new Vector3();
 
 const _f = new Vector3();
 
@@ -117,13 +127,14 @@ function horizDist(a: Vector3, b: Vector3): number {
   return Math.hypot(a.x - b.x, a.z - b.z);
 }
 
-const STEPS: Step[] = [
+/** Angle course: the basics with self-levelling. */
+const ANGLE_STEPS: Step[] = [
   {
     title: 'ようこそ',
     info: true,
     text: (n) =>
       `これは FPV（一人称視点）ドローンのシミュレーターです。画面はドローンに載ったカメラの映像です。\n` +
-      `いまは「${n.device}」で操作しています。このチュートリアルでは、離陸から着地、ゲート通過までを順番に練習します。\n` +
+      `いまは「${n.device}」で操作しています。この「アングル編」では、機体が自動で水平に戻るアングルモードで、離陸から着地、ゲート通過までを順番に練習します。\n` +
       `チュートリアル中は墜落しても壊れません。`,
   },
   {
@@ -208,33 +219,113 @@ const STEPS: Step[] = [
     },
   },
   {
+    title: 'アングル編 完了！',
+    info: true,
+    nextCourse: 'acro',
+    text: (n) =>
+      `おつかれさまでした！ アングルモードの基本操作はこれで全部です。\n\n` +
+      `● ${n.reset}：リセット　● ${n.mode}：フライトモード切替\n` +
+      `● C：視点切替（FPV / 追従 / 目視）　● Esc：設定メニュー　● ${n.demo}：自動操縦のお手本デモ\n\n` +
+      `次は、実際の FPV レースやフリースタイルで使われる「アクロモード」を練習する「アクロ編」です。このまま進むか、「終了」でフリーフライトに戻って、番号順に 10 個のゲートを回るレースに挑戦してみましょう。`,
+  },
+];
+
+/** Acro course: flying without self-levelling, step by step. */
+const ACRO_STEPS: Step[] = [
+  {
     title: 'アクロモードとは',
     info: true,
     text: (n) =>
-      `ここまでは「アングルモード」でした。実際の FPV レースやフリースタイルでは「アクロモード」が使われます。\n\n` +
+      `実際の FPV レースやフリースタイルでは「アクロモード」が使われます。\n\n` +
       `● アングル：スティックの倒し量 = 機体の傾き。離すと水平に戻る\n` +
       `● アクロ：スティックの倒し量 = 回転する速さ。離すとその角度のまま止まる\n\n` +
-      `アクロでは自分で水平に戻す必要がありますが、宙返りなど自由な飛行ができます。モードはいつでも ${n.mode} で切り替えられます。`,
+      `アクロでは「少し倒して、傾いたら反対に少し当てて止める」を自分でやります。そのかわり、宙返りなど自由な飛行ができます。` +
+      `この「アクロ編」では、アクロで離陸から旋回、ゲート、着地までを練習します。モードはいつでも ${n.mode} で切り替えられます。`,
   },
   {
-    title: 'アクロに挑戦',
+    title: 'アクロで離陸',
     reset: true,
     mode: 'acro',
-    text: (n) => `アクロモードで離陸して、20 m 飛んでみましょう。前に傾けたら、${n.pitch}を少し後ろに入れて傾きを止めるのがコツです。`,
-    tip: (n) => `機体が傾いたまま戻らなくても慌てずに。反対側に少しだけスティックを入れて水平に戻します。難しければ ${n.reset} でやり直し。`,
+    text: (n) => `${n.thrUp}と浮き上がります。傾けないように、真っ直ぐ高度 2 m まで上がりましょう。`,
+    tip: (n) =>
+      `アクロでは機体が勝手に水平に戻りません。少しでも傾いたら、${n.pitch}・${n.roll}を反対側にちょんと入れて戻します。大きく傾いたら（30° 以上）やり直しです。`,
+    check: (h) => (tilt(h.quad) < (30 * Math.PI) / 180 ? h.quad.pos.y / 2 : 0),
+  },
+  {
+    title: '水平を保ってホバリング',
+    text: (n) => `高度 1.5〜5 m で、機体の傾きを 15° 以内に保ったまま 5 秒間とどまりましょう。スロットルで高さを保ちながら（${n.thrHold}）、傾きも小さく修正し続けます。`,
+    tip: () => 'スティックは「倒しっぱなし」にせず、小さく入れてすぐ戻すのがコツです。流され始めたら、その反対側に少しだけ傾けて止めます。',
+    check: (h, s, dt) => {
+      const y = h.quad.pos.y;
+      const ok = y >= 1.5 && y <= 5 && tilt(h.quad) < (15 * Math.PI) / 180;
+      s.hold = ok ? s.hold + dt : Math.max(0, s.hold - dt * 2);
+      return s.hold / 5;
+    },
+  },
+  {
+    title: '前進して止まる',
+    text: (n) => `${n.pitch}を少し前に入れて機体を前に傾け、傾いたら止めて 20 m 前進しましょう。`,
+    tip: (n) =>
+      `前に傾けたら${n.pitch}を中央に戻すと、その角度のまま進み続けます。傾けた分だけ上向きの力が減るので、スロットルを少し足します。止まるときは後ろに傾けてブレーキ。難しければ ${n.reset} でやり直し。`,
     check: (h, s) => (h.quad.pos.y > 0.3 ? horizDist(h.quad.pos, s.startPos) / 20 : 0),
   },
   {
-    title: 'チュートリアル完了！',
+    title: 'バンクターンで 180° 旋回',
+    text: (n) => `前に進みながら向きを 180° 変えて、来た方向に戻りましょう。${n.roll}で旋回する側に傾け、${n.pitch}を少し手前に引くと、曲がりながら進みます。`,
+    tip: (n) =>
+      `ヨー（${n.yaw}）だけで向きを変えると、勢いのまま横滑りします。実際の FPV では「ロールで傾けて、ピッチで引く」バンクターンが基本で、ヨーは少し添えるだけです。`,
+    check: (h, s) => {
+      const hd = heading(h.quad);
+      let d = hd - s.lastHeading;
+      if (d > Math.PI) d -= Math.PI * 2;
+      if (d < -Math.PI) d += Math.PI * 2;
+      s.lastHeading = hd;
+      // only turning while actually flying along counts
+      if (h.quad.pos.y > 0.5 && Math.hypot(h.quad.vel.x, h.quad.vel.z) > 3) s.yawAcc += d;
+      return Math.abs(s.yawAcc) / Math.PI;
+    },
+  },
+  {
+    title: 'アクロでゲートを通過',
+    reset: true,
+    mode: 'acro',
+    text: (n) => `正面の緑に光るゲート（1 番）を、アクロモードでくぐりましょう。離陸して高さを合わせたら、${n.pitch}で前に傾けて進みます。`,
+    tip: (n) => `ゲートの手前で傾きを戻して、まっすぐ通り抜けるイメージで。ぶつかったら ${n.reset} でやり直せます。`,
+    check: (h, s) => {
+      if (h.race.started) return 1;
+      const g = h.race.gates[0];
+      const d = horizDist(h.quad.pos, g.center);
+      return Math.min(0.9, Math.max(0, 1 - d / s.startDist) * 0.9);
+    },
+  },
+  {
+    title: 'アクロで着地',
+    text: (n) => `機体を水平に保ったまま降下して（${n.thrDown}）、地面に静かに降りて 1 秒間止まりましょう。`,
+    tip: () => '降下中も傾きの修正は続けます。地面の近くでは降下速度を落として、水平のまま接地します。',
+    check: (h, s, dt) => {
+      const q = h.quad;
+      const still = q.grounded && q.vel.length() < 0.5 && h.input.sticks.throttle < 0.2 && tilt(q) < (20 * Math.PI) / 180;
+      s.hold = still ? s.hold + dt : 0;
+      return s.hold;
+    },
+  },
+  {
+    title: 'アクロ編 完了！',
     info: true,
     text: (n) =>
-      `おつかれさまでした！ これで基本操作はすべてです。\n\n` +
-      `● ${n.reset}：リセット　● ${n.mode}：フライトモード切替\n` +
-      `● C：視点切替（FPV / 追従 / 目視）　● Esc：設定メニュー\n` +
-      `● ${n.tutorial}：このチュートリアルをもう一度　● ${n.demo}：自動操縦のお手本デモ\n\n` +
-      `次は番号順に 10 個のゲートを回るレースに挑戦してみましょう。慣れないうちはアングルモード、慣れたらアクロでタイムを縮めましょう。`,
+      `おつかれさまでした！ アクロで飛べるようになりました。\n\n` +
+      `次は番号順に 10 個のゲートを回るレースで練習しましょう。いきなりアクロが難しければ、傾きが一定以上にならない「アクロトレーナー」モード（${n.mode} で切替）を挟むのもおすすめです。` +
+      `${n.demo} の自動操縦デモで、スティック位置の表示をオンにすると、お手本の操作も見られます。`,
   },
 ];
+
+export const TUTORIAL_COURSES: Record<TutorialCourseId, { name: string; steps: Step[] }> = {
+  angle: { name: 'アングル編', steps: ANGLE_STEPS },
+  acro: { name: 'アクロ編', steps: ACRO_STEPS },
+};
+
+/** Courses the pilot has finished (localStorage), to pick where "T" starts. */
+const DONE_KEY = 'fpvdronesim.tutorialDone';
 
 const OFFERED_KEY = 'fpvdronesim.tutorialOffered';
 
@@ -244,6 +335,7 @@ export class Tutorial {
   /** called when the pilot chooses to watch the demo from the welcome dialog */
   onDemo: () => void = () => {};
   private index = 0;
+  private course: TutorialCourseId = 'angle';
   private doneAt = -1;
   private progress = 0;
   private prevMode: FlightMode = 'angle';
@@ -291,11 +383,12 @@ export class Tutorial {
     this.welcome.innerHTML = `
       <div class="panel">
         <h1>FPV Drone Sim へようこそ</h1>
-        <p class="hint">はじめての方は、チュートリアルで基本操作を練習しましょう。<br><span class="w-later"></span></p>
-        <div class="footer"><button class="w-skip"></button><span><button class="w-demo"></button> <button class="w-start primary"></button></span></div>
+        <p class="hint">はじめての方は、チュートリアルの「アングル編」で基本操作を練習しましょう。アングルモードに慣れている方は「アクロ編」から始められます。<br><span class="w-later"></span></p>
+        <div class="footer"><button class="w-skip"></button><span><button class="w-demo"></button> <button class="w-acro"></button> <button class="w-start primary"></button></span></div>
       </div>`;
     document.body.append(this.welcome);
-    (this.welcome.querySelector('.w-start') as HTMLElement).addEventListener('click', () => this.start());
+    (this.welcome.querySelector('.w-start') as HTMLElement).addEventListener('click', () => this.start('angle'));
+    (this.welcome.querySelector('.w-acro') as HTMLElement).addEventListener('click', () => this.start('acro'));
     (this.welcome.querySelector('.w-skip') as HTMLElement).addEventListener('click', () => this.dismissOffer());
     (this.welcome.querySelector('.w-demo') as HTMLElement).addEventListener('click', () => {
       this.dismissOffer();
@@ -320,7 +413,8 @@ export class Tutorial {
     if (key === this.welcomeKey) return;
     this.welcomeKey = key;
     const q = (s: string) => this.welcome.querySelector(s) as HTMLElement;
-    q('.w-start').textContent = `チュートリアルを始める (${n.next})`;
+    q('.w-start').textContent = `アングル編から始める (${n.next})`;
+    q('.w-acro').textContent = 'アクロ編';
     q('.w-skip').textContent = `スキップ (${n.cancel})`;
     q('.w-demo').textContent = `デモを見る (${n.demo})`;
     q('.w-later').textContent = `あとからでも ${n.tutorial} や設定メニューの「ヘルプ」タブでいつでも始められます。`;
@@ -332,10 +426,30 @@ export class Tutorial {
     localStorage.setItem(OFFERED_KEY, '1');
   }
 
-  start(): void {
+  /** The course "T" starts: acro once the angle course is done, otherwise angle. */
+  get suggestedCourse(): TutorialCourseId {
+    return this.done.includes('angle') ? 'acro' : 'angle';
+  }
+
+  private get done(): TutorialCourseId[] {
+    try {
+      const v = JSON.parse(localStorage.getItem(DONE_KEY) ?? '[]');
+      return Array.isArray(v) ? v.filter((x): x is TutorialCourseId => x === 'angle' || x === 'acro') : [];
+    } catch {
+      return [];
+    }
+  }
+
+  private markDone(c: TutorialCourseId): void {
+    const d = this.done;
+    if (!d.includes(c)) localStorage.setItem(DONE_KEY, JSON.stringify([...d, c]));
+  }
+
+  start(course: TutorialCourseId = this.suggestedCourse): void {
     this.dismissOffer();
     if (!this.active) this.prevMode = this.h.settings.sim.mode;
     this.active = true;
+    this.course = course;
     this.panel.classList.remove('hidden');
     this.h.applySettings();
     this.goto(0);
@@ -356,15 +470,21 @@ export class Tutorial {
     return this.active ? { crash: false, battery: false } : null;
   }
 
+  private get steps(): Step[] {
+    return TUTORIAL_COURSES[this.course].steps;
+  }
+
   private get step(): Step {
-    return STEPS[this.index];
+    return this.steps[this.index];
   }
 
   private goto(i: number): void {
-    if (i >= STEPS.length) {
+    if (i >= this.steps.length) {
+      this.markDone(this.course);
       this.stop();
       return;
     }
+    if (i === this.steps.length - 1) this.markDone(this.course); // reached the last (info) step
     this.index = i;
     this.doneAt = -1;
     this.progress = 0;
@@ -392,13 +512,19 @@ export class Tutorial {
   }
 
   private next(): void {
-    if (this.step.info) this.goto(this.index + 1);
+    if (!this.step.info) return;
+    const nc = this.step.nextCourse;
+    if (nc) {
+      this.course = nc;
+      this.goto(0);
+    } else this.goto(this.index + 1);
   }
 
   /** Returns true when the tutorial consumed the action. */
   handleAction(a: Action): boolean {
     if (this.offering) {
-      if (a === 'next' || a === 'tutorial') this.start();
+      if (a === 'next') this.start('angle');
+      else if (a === 'tutorial') this.start();
       else if (a === 'menu') this.dismissOffer();
       else if (a === 'demo') {
         this.dismissOffer();
@@ -423,14 +549,18 @@ export class Tutorial {
     const st = this.step;
     const n = names(this.h.input);
     this.lastSource = n.device;
-    this.stepEl.textContent = `${this.index + 1} / ${STEPS.length}`;
+    this.stepEl.textContent = `${TUTORIAL_COURSES[this.course].name} ${this.index + 1} / ${this.steps.length}`;
     this.titleEl.textContent = st.title;
     this.textEl.textContent = st.text(n);
     this.tipEl.textContent = st.tip ? `ヒント：${st.tip(n)}` : '';
     this.tipEl.classList.toggle('hidden', !st.tip);
     this.bar.parentElement!.classList.toggle('hidden', !!st.info);
     this.nextEl.classList.toggle('hidden', !st.info);
-    this.nextEl.textContent = this.index === STEPS.length - 1 ? `フリーフライトへ (${n.next})` : `次へ (${n.next})`;
+    this.nextEl.textContent = st.nextCourse
+      ? `${TUTORIAL_COURSES[st.nextCourse].name}へ進む (${n.next})`
+      : this.index === this.steps.length - 1
+        ? `フリーフライトへ (${n.next})`
+        : `次へ (${n.next})`;
     this.panel.classList.remove('done');
   }
 

@@ -197,7 +197,7 @@ interface Detect {
 export class SettingsUI {
   root: HTMLElement;
   open = false;
-  onStartTutorial: () => void = () => {};
+  onStartTutorial: (course?: 'angle' | 'acro') => void = () => {};
   onStartDemo: () => void = () => {};
   /** best lap on a course (seconds, Infinity when none), provided by the app */
   bestLap: (courseId: string) => number = () => Infinity;
@@ -1157,16 +1157,17 @@ export class SettingsUI {
       ['C', '視点切替 (FPV / 追従 / 目視)'],
       ['P', '一時停止'],
       ['N', 'モーター音 オン / オフ'],
-      ['T', 'チュートリアル 開始 / 終了'],
+      ['T', 'チュートリアル 開始 / 終了（アングル編を修了するとアクロ編から）'],
       ['G', 'デモ（自動操縦） 開始 / 終了'],
       ['Esc / Tab', '設定メニュー'],
     ];
-    const tutBtn = this.button('チュートリアルを開始 (T)', () => this.onStartTutorial(), 'primary');
+    const tutBtn = this.button('チュートリアル：アングル編', () => this.onStartTutorial('angle'), 'primary');
+    const acroBtn = this.button('チュートリアル：アクロ編', () => this.onStartTutorial('acro'));
     const demoBtn = this.button('デモを見る (G)', () => this.onStartDemo());
     const t = el('table', { className: 'help' });
     for (const [k, v] of rows) t.append(el('tr', {}, [el('td', {}, [el('kbd', { textContent: k })]), el('td', { textContent: v })]));
     return el('div', {}, [
-      el('div', { className: 'row' }, [tutBtn, demoBtn]),
+      el('div', { className: 'row' }, [tutBtn, acroBtn, demoBtn]),
       t,
       el('p', {
         className: 'hint',
