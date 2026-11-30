@@ -7,6 +7,7 @@ import { defaultTx, sanitizeTx, type TxSettings } from './transmitter';
 export type FlightMode = 'angle' | 'trainer' | 'acro';
 export const FLIGHT_MODES: FlightMode[] = ['angle', 'trainer', 'acro'];
 export type ViewMode = 'fpv' | 'chase' | 'los';
+export type SpeedUnit = 'kmh' | 'ms';
 export type Channel = 'throttle' | 'yaw' | 'pitch' | 'roll';
 export const CHANNELS: Channel[] = ['throttle', 'yaw', 'pitch', 'roll'];
 
@@ -123,6 +124,8 @@ export interface Settings {
     horizon: boolean;
     /** horizon sidebars */
     sidebars: boolean;
+    /** speed readout unit */
+    speedUnit: SpeedUnit;
   };
   video: {
     /** electronic image stabilization of the FPV camera */
@@ -285,6 +288,7 @@ export function defaultSettings(): Settings {
     osd: {
       horizon: false,
       sidebars: false,
+      speedUnit: 'kmh',
     },
     video: {
       stabilizer: 'off',
@@ -381,6 +385,7 @@ export function loadSettings(): Settings {
       mergeInto(s as unknown as Record<string, unknown>, parsed);
       migrateThrottle(s, parsed);
       if (!['off', 'normal', 'strong'].includes(s.video.stabilizer)) s.video.stabilizer = 'off';
+      if (s.osd.speedUnit !== 'kmh' && s.osd.speedUnit !== 'ms') s.osd.speedUnit = 'kmh';
       migrateThrottleLimit(s);
       if (!FLIGHT_MODES.includes(s.sim.mode)) s.sim.mode = 'angle';
       // profiles are a dynamic map: merge each one onto a full default profile

@@ -6,7 +6,9 @@ export interface HudInfo {
   needThrottleDown: boolean;
   paused: boolean;
   throttle: number;
-  speedKmh: number;
+  /** ground speed (m/s) */
+  speed: number;
+  speedUnit: 'kmh' | 'ms';
   altitude: number;
   voltage: number;
   cells: number;
@@ -237,7 +239,8 @@ export class Hud {
 
     // bottom-left: throttle & speed
     this.text(`THR ${Math.round(h.throttle * 100)}%`, pad, H - pad - line, 'left', 20);
-    this.text(`${Math.round(h.speedKmh)} km/h`, pad, H - pad, 'left', 20);
+    const speed = h.speedUnit === 'ms' ? `${h.speed.toFixed(1)} m/s` : `${Math.round(h.speed * 3.6)} km/h`;
+    this.text(speed, pad, H - pad, 'left', 20);
 
     // bottom-right: altitude & time
     this.text(`ALT ${h.altitude.toFixed(1)}m`, W - pad, H - pad - line, 'right', 20);

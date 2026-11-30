@@ -19,6 +19,7 @@ import {
   type InputProfile,
   type Settings,
   type FlightMode,
+  type SpeedUnit,
   type ThrottleMode,
 } from './settings';
 
@@ -1018,6 +1019,16 @@ export class SettingsUI {
       el('h3', { textContent: '画面表示' }),
       this.checkbox('人工水平儀', () => this.s.osd.horizon, (x) => (this.s.osd.horizon = x), () => this.D.osd.horizon),
       this.checkbox('サイドバー', () => this.s.osd.sidebars, (x) => (this.s.osd.sidebars = x), () => this.D.osd.sidebars),
+      this.select<SpeedUnit>(
+        '速度の単位',
+        [
+          ['kmh', 'km/h'],
+          ['ms', 'm/s'],
+        ],
+        () => this.s.osd.speedUnit,
+        (x) => (this.s.osd.speedUnit = x),
+        () => this.D.osd.speedUnit,
+      ),
       el('p', {
         className: 'hint',
         textContent:
