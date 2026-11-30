@@ -1,9 +1,10 @@
 import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { defaultFc, fcThrottle, fcThrottleInverse, sagMotorRange, thrCurve, throttleLimit } from '../src/fc';
+import { defaultFc, fcThrottle, fcThrottleInverse, sagMotorRange, thrCurve, thrMidForMixer, throttleLimit } from '../src/fc';
+import { stickForMixer, throttlePath } from '../src/throttlePath';
 import { Quad } from '../src/quad';
 import { defaultSettings, migrateThrottle } from '../src/settings';
-import { defaultTx, evalCurve, linearCurve, sanitizeTx, txExpo, txThrottle } from '../src/transmitter';
+import { defaultTx, evalCurve, isMonotone, linearCurve, sanitizeTx, txExpo, txThrottle } from '../src/transmitter';
 
 describe('transmitter (EdgeTX-like)', () => {
   it('expo keeps end points and flattens the centre', () => {
@@ -96,6 +97,45 @@ describe('flight controller (Betaflight-like)', () => {
     // without compensation the hover point moves a lot, with it much less
     expect(plainLow - plainFull).toBeGreaterThan(0.04);
     expect(Math.abs(compLow - compFull)).toBeLessThan((plainLow - plainFull) / 2);
+  });
+});
+
+describe('composite throttle path', () => {
+  it('composes transmitter and FC, keyboard skips the transmitter', () => {
+    const tx = defaultTx();
+    tx.thrCurve = [-100, -40, 0, 50, 100];
+    const fc = { ...defaultFc(), throttleLimitType: 'scale' as const, throttleLimitPercent: 0.8 };
+    const p = throttlePath(0.25, tx, fc);
+    expect(p.channel).toBeCloseTo(0.3, 9);
+    expect(p.mixer).toBeCloseTo(0.24, 9);
+    expect(throttlePath(0.25, null, fc).mixer).toBeCloseTo(0.2, 9);
+  });
+
+  it('stickForMixer inverts the composite', () => {
+    const tx = defaultTx();
+    tx.thrCurve = [-100, -60, -30, 40, 100];
+    tx.thrSmooth = true;
+    const fc = { ...defaultFc(), thrMid: 0.3, thrExpo: 0.5 };
+    const s = stickForMixer(0.27, tx, fc)!;
+    expect(throttlePath(s, tx, fc).mixer).toBeCloseTo(0.27, 3);
+    expect(stickForMixer(0.9, tx, { ...fc, throttleLimitType: 'clip', throttleLimitPercent: 0.8 })).toBeNull();
+  });
+
+  it('thrMidForMixer puts thr_mid at the hover mixer throttle for every limit type', () => {
+    const base = { ...defaultFc(), thrExpo: 0.5, throttleLimitPercent: 0.8 };
+    for (const throttleLimitType of ['off', 'scale', 'clip'] as const) {
+      const fc = { ...base, throttleLimitType };
+      const mid = thrMidForMixer(0.26, fc)!;
+      expect(fcThrottle(mid, { ...fc, thrMid: mid })).toBeCloseTo(0.26, 9);
+    }
+    expect(thrMidForMixer(0.9, { ...base, throttleLimitType: 'clip' })).toBeNull();
+  });
+
+  it('detects non-monotonic transmitter curves', () => {
+    const tx = defaultTx();
+    expect(isMonotone(tx)).toBe(true);
+    tx.thrCurve = [-100, 20, 0, 50, 100];
+    expect(isMonotone(tx)).toBe(false);
   });
 });
 

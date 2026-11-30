@@ -1,7 +1,8 @@
 import type { InputManager } from './input';
 import { actualRate } from './rates';
-import { fcThrottle, throttleLimit, type ThrottleLimitType } from './fc';
-import { CURVE_POINTS, linearCurve, txThrottle } from './transmitter';
+import { fcThrottle, fcThrottleInverse, thrMidForMixer, type ThrottleLimitType } from './fc';
+import { stickForMixer, throttlePath } from './throttlePath';
+import { CURVE_POINTS, isMonotone, linearCurve, txThrottle } from './transmitter';
 import {
   BUTTON_ACTIONS,
   CHANNELS,
@@ -48,6 +49,10 @@ interface PlotOptions {
   hline?: { y: number; label: string };
   /** editable points */
   points?: { x: number; y: number }[];
+  /** additional reference curves */
+  extra?: { f: (x: number) => number; color: string; label: string }[];
+  /** vertical reference line */
+  vline?: { x: number; label: string };
   xLabel: string;
   yLabel: string;
 }
@@ -93,7 +98,26 @@ function plotCurve(c: HTMLCanvasElement, f: (x: number) => number, o: PlotOption
     g.lineTo(px(1), py(o.hline.y));
     g.stroke();
   }
+  if (o.vline) {
+    g.strokeStyle = '#fc6';
+    g.setLineDash([2, 3]);
+    g.beginPath();
+    g.moveTo(px(o.vline.x), py(0));
+    g.lineTo(px(o.vline.x), py(1));
+    g.stroke();
+  }
   g.setLineDash([]);
+  for (const e of o.extra ?? []) {
+    g.strokeStyle = e.color;
+    g.lineWidth = 1.5;
+    g.beginPath();
+    for (let i = 0; i <= 100; i++) {
+      const x = i / 100;
+      if (i === 0) g.moveTo(px(x), py(e.f(x)));
+      else g.lineTo(px(x), py(e.f(x)));
+    }
+    g.stroke();
+  }
   g.strokeStyle = '#4fd1ff';
   g.lineWidth = 2;
   g.beginPath();
@@ -133,6 +157,14 @@ function plotCurve(c: HTMLCanvasElement, f: (x: number) => number, o: PlotOption
     g.fillStyle = '#fc6';
     g.fillText(o.hline.label, 12, py(o.hline.y) - 6);
   }
+  if (o.vline) {
+    g.fillStyle = '#fc6';
+    g.fillText(o.vline.label, px(o.vline.x) + 6, py(0.04));
+  }
+  (o.extra ?? []).forEach((e, i) => {
+    g.fillStyle = e.color;
+    g.fillText(e.label, 12, 52 + i * 16);
+  });
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props = {}, children: (Node | string)[] = []): HTMLElementTagNameMap[K] {
@@ -164,9 +196,8 @@ export class SettingsUI {
   private calibrating = false;
   private statusEl!: HTMLElement;
   private rateCanvas!: HTMLCanvasElement;
-  private thrCanvas!: HTMLCanvasElement;
-  /** latest hover-throttle measurement (after thr_mid/thr_expo), provided by the app */
-  hoverMeasurement: () => { value: number; live: boolean } | null = () => null;
+  /** latest hover measurement as mixer throttle (independent of the TX/FC settings), provided by the app */
+  hoverMeasurement: () => { mixer: number; live: boolean } | null = () => null;
   private padSelect!: HTMLSelectElement;
   private placeholder: InputProfile = INPUT_PRESETS.gamepad.profile();
   private lastPadId = '';
@@ -251,7 +282,8 @@ export class SettingsUI {
   private build(): void {
     const tabs: [string, HTMLElement][] = [
       ['操作', this.buildControls()],
-      ['FC (Betaflight)', this.buildRates()],
+      ['スロットル', this.buildThrottle()],
+      ['レート', this.buildRates()],
       ['機体', this.buildQuad()],
       ['シミュレーション', this.buildSim()],
       ['ヘルプ', this.buildHelp()],
@@ -264,7 +296,7 @@ export class SettingsUI {
         b.classList.add('active');
         body.querySelectorAll('.page').forEach((p) => p.classList.add('hidden'));
         page.classList.remove('hidden');
-        if (name === 'FC (Betaflight)') this.drawRates();
+        if (name === 'レート') this.drawRates();
       });
       if (i === 0) b.classList.add('active');
       else page.classList.add('hidden');
@@ -565,20 +597,196 @@ export class SettingsUI {
       box.append(this.slider(`エクスポ ${name}`, 0, 100, 1, () => this.prof().tx.expo[ax], (v) => (this.prof().tx.expo[ax] = v), (v) => `${v}%`));
     }
 
-    const canvas = el('canvas', { width: 360, height: 220, className: 'ratecurve curveedit' });
-    const values = el('div', { className: 'hint' });
-    const pointX = (i: number) => i / (CURVE_POINTS - 1);
-    const pointY = (v: number) => (v + 100) / 200;
+    box.append(el('p', { className: 'hint', textContent: 'スロットルのカーブは「スロットル」タブで、FC 側の設定と合わせて調整します。' }));
+    return box;
+  }
+
+  /**
+   * One place to tune the whole throttle path. Settings still live where they do on real gear
+   * (curve in the transmitter profile, thr_mid & co. in the FC), but the composite is shown live.
+   */
+  private buildThrottle(): HTMLElement {
+    const page = el('div');
+    const fc = this.s.fc;
+    /** transmitter settings of the active controller (null = keyboard: no transmitter) */
+    const tx = () => this.input.activeProfile()?.tx ?? null;
+    const stick = () => {
+      const pad = this.input.getGamepad();
+      return pad ? this.input.channelValue(pad, 'throttle') : this.input.sticks.throttle;
+    };
+
+    page.append(
+      el('p', {
+        className: 'hint',
+        textContent:
+          'スティック → 送信機（EdgeTX）→ フライトコントローラー（Betaflight）→ ミキサー の順に加工されます。' +
+          '設定は実機と同じくそれぞれの機器に保存されますが（送信機カーブはコントローラーごと）、ここでは合成した結果を見ながら調整できます。',
+      }),
+    );
+
+    // ---- live readout of each stage
+    const flow = el('div', { className: 'flow' });
+    page.append(flow);
+
+    // ---- composite graph
+    const comp = el('canvas', { width: 700, height: 240, className: 'ratecurve' });
+    page.append(el('h3', { textContent: '合成（スティック → ミキサー）' }), comp);
+
+    // ---- hover measurement & the two ways to put it where you want
+    const measured = el('span', { className: 'val wide' });
+    const toMid = this.button('FC: thr_mid をホバリングに合わせる', () => {
+      const m = this.hoverMeasurement();
+      const mid = m && thrMidForMixer(m.mixer, fc);
+      if (mid === null || mid === undefined) return;
+      fc.thrMid = Math.round(mid * 100) / 100;
+      this.refreshAll();
+      this.changed();
+    });
+    toMid.title = 'Betaflight 流：thr_mid（thr_expo で寝る位置）をホバリングのスロットルに置きます。スティック位置は変わりません';
+    const toCenter = this.button('送信機: スティック中央でホバリング', () => {
+      const m = this.hoverMeasurement();
+      const t = tx();
+      if (!m || !t) return;
+      // classic hover-throttle curve: straight from bottom to the hover point at centre, then to the top
+      const c = Math.floor(CURVE_POINTS / 2);
+      const hoverPt = fcThrottleInverse(m.mixer, fc) * 200 - 100;
+      const n = CURVE_POINTS - 1;
+      t.thrCurve = t.thrCurve.map((_, i) =>
+        Math.round(i <= c ? -100 + (hoverPt + 100) * (i / c) : hoverPt + (100 - hoverPt) * ((i - c) / (n - c))),
+      );
+      this.refreshAll();
+      this.changed();
+    });
+    toCenter.title = '送信機カーブを「下端 → 中央 = ホバリング → 上端」の折れ線にします（固定値。バッテリー消耗でずれます）';
+    page.append(
+      el('div', { className: 'row' }, [el('label', { textContent: 'ホバリング（測定値）' }), measured]),
+      el('div', { className: 'row' }, [toMid, ' ', toCenter]),
+      el('p', {
+        className: 'hint',
+        textContent:
+          '「FC」は高度の微調整がしやすい部分をホバリングに置き、「送信機」はスティック中央をホバリングにします。両方使うときは FC → 送信機 の順に押すと、どちらも満たせます（逆順だと thr_mid の変更でホバリング位置が少しずれます）。',
+      }),
+    );
+
+    // ---- the two stages side by side
+    const txCanvas = el('canvas', { width: 344, height: 210, className: 'ratecurve curveedit' });
+    const fcCanvas = el('canvas', { width: 344, height: 210, className: 'ratecurve' });
+    const txCol = el('div', { className: 'col' });
+    const fcCol = el('div', { className: 'col' });
+    page.append(el('div', { className: 'pair' }, [txCol, fcCol]));
+
+    // transmitter column
+    const txNote = el('p', { className: 'hint warn' });
+    const txValues = el('div', { className: 'hint' });
+    txCol.append(
+      el('h3', { textContent: '① 送信機（EdgeTX）スロットルカーブ' }),
+      txCanvas,
+      txValues,
+      txNote,
+      this.checkbox('なめらか（Smooth）', () => tx()?.thrSmooth ?? false, (v) => {
+        const t = tx();
+        if (t) t.thrSmooth = v;
+      }),
+      el('div', { className: 'row' }, [
+        this.button('直線に戻す', () => {
+          const t = tx();
+          if (!t) return;
+          t.thrCurve = linearCurve();
+          t.thrSmooth = false;
+          this.refreshAll();
+          this.changed();
+        }),
+      ]),
+    );
+    this.curveEditor(txCanvas, () => tx()?.thrCurve ?? null);
+
+    // FC column
+    fcCol.append(
+      el('h3', { textContent: '② FC（Betaflight）スロットル' }),
+      fcCanvas,
+      this.slider('thr_mid', 0, 1, 0.01, () => fc.thrMid, (v) => (fc.thrMid = v), (v) => `${Math.round(v * 100)}`),
+      this.slider('thr_expo', 0, 1, 0.01, () => fc.thrExpo, (v) => (fc.thrExpo = v), (v) => `${Math.round(v * 100)}`),
+      this.select<ThrottleLimitType>(
+        'throttle_limit_type',
+        [
+          ['off', 'OFF'],
+          ['scale', 'SCALE（全体を縮める）'],
+          ['clip', 'CLIP（上限で頭打ち）'],
+        ],
+        () => fc.throttleLimitType,
+        (v) => (fc.throttleLimitType = v),
+      ),
+      this.slider('throttle_limit_%', 0.25, 1, 0.01, () => fc.throttleLimitPercent, (v) => (fc.throttleLimitPercent = v), (v) => `${Math.round(v * 100)}`),
+      this.slider('vbat_sag_comp', 0, 1, 0.01, () => fc.vbatSagComp, (v) => (fc.vbatSagComp = v), (v) => `${Math.round(v * 100)}%`),
+      el('p', {
+        className: 'hint',
+        textContent:
+          'thr_expo を上げると thr_mid のまわりが寝て高度の微調整がしやすくなります。vbat_sag_comp は満充電時の出力を絞り、電圧低下に合わせて戻して推力を一定に保ちます。',
+      }),
+    );
+
+    this.live.push(() => {
+      if (!comp.offsetParent) return;
+      const t = tx();
+      const s = stick();
+      const now = throttlePath(s, t, fc);
+      const m = this.hoverMeasurement();
+      const hoverStick = m ? stickForMixer(m.mixer, t, fc) : null;
+      const pct = (v: number) => `${Math.round(v * 100)}%`;
+      flow.textContent =
+        `スティック ${pct(s)} → ${t ? `① 送信機 → チャンネル ${pct(now.channel)}` : '（キーボード：送信機なし）'} → ② FC → ミキサー ${pct(now.mixer)}`;
+
+      plotCurve(comp, (x) => throttlePath(x, t, fc).mixer, {
+        live: s,
+        extra: t ? [{ f: (x) => txThrottle(x, t), color: 'rgba(255,160,90,0.55)', label: '① 送信機のみ' }] : [],
+        hline: m ? { y: m.mixer, label: `ホバリング ${pct(m.mixer)}` } : undefined,
+        vline: hoverStick !== null ? { x: hoverStick, label: `スティック ${pct(hoverStick)}` } : undefined,
+        xLabel: 'スティック →',
+        yLabel: 'ミキサーへ',
+      });
+      plotCurve(txCanvas, (x) => (t ? txThrottle(x, t) : x), {
+        live: t ? s : undefined,
+        points: t ? t.thrCurve.map((v, i) => ({ x: i / (CURVE_POINTS - 1), y: (v + 100) / 200 })) : undefined,
+        xLabel: 'スティック →',
+        yLabel: 'チャンネル',
+      });
+      plotCurve(fcCanvas, (x) => fcThrottle(x, fc), {
+        live: now.channel,
+        mid: { x: fc.thrMid, y: fcThrottle(fc.thrMid, fc) },
+        hline: m ? { y: m.mixer, label: 'ホバリング' } : undefined,
+        xLabel: 'チャンネル →',
+        yLabel: 'ミキサー',
+      });
+
+      measured.textContent = m
+        ? `ミキサー ${pct(m.mixer)}${hoverStick !== null ? ` ＝ スティック ${pct(hoverStick)}` : '（現在の設定では届きません）'}${m.live ? '　測定中' : ''}`
+        : '未測定：水平・一定高度で 2 秒以上ホバリングすると測れます';
+      toMid.disabled = !m || thrMidForMixer(m.mixer, fc) === null;
+      toCenter.disabled = !m || !t;
+      txValues.textContent = t ? `点（スティック 0 / 25 / 50 / 75 / 100 %）: ${t.thrCurve.map((v) => Math.round(v)).join(' / ')}` : '';
+      txNote.textContent = !t
+        ? 'コントローラー未接続：キーボードの入力は送信機を通りません。'
+        : !isMonotone(t)
+          ? '⚠ カーブが途中で下がっています。スティックを上げるとスロットルが下がる区間があります。'
+          : '';
+    });
+    return page;
+  }
+
+  /** Makes a canvas drawn by plotCurve edit evenly spaced curve points (-100..100) by vertical drag. */
+  private curveEditor(canvas: HTMLCanvasElement, points: () => number[] | null): void {
     let drag = -1;
     const pick = (e: PointerEvent) => {
       const r = canvas.getBoundingClientRect();
       return { x: ((e.clientX - r.left) / r.width) * canvas.width, y: ((e.clientY - r.top) / r.height) * canvas.height };
     };
     canvas.addEventListener('pointerdown', (e) => {
+      const pts = points();
+      if (!pts) return;
       const p = pick(e);
       let best = -1, bestD = 30;
-      this.prof().tx.thrCurve.forEach((v, i) => {
-        const d = Math.hypot(plotX(canvas, pointX(i)) - p.x, plotY(canvas, pointY(v)) - p.y);
+      pts.forEach((v, i) => {
+        const d = Math.hypot(plotX(canvas, i / (pts.length - 1)) - p.x, plotY(canvas, (v + 100) / 200) - p.y);
         if (d < bestD) (best = i), (bestD = d);
       });
       if (best < 0) return;
@@ -586,46 +794,19 @@ export class SettingsUI {
       canvas.setPointerCapture(e.pointerId);
     });
     canvas.addEventListener('pointermove', (e) => {
-      if (drag < 0) return;
+      const pts = points();
+      if (drag < 0 || !pts) return;
       const p = pick(e);
       const y = (canvas.height - PLOT_M - p.y) / (canvas.height - 2 * PLOT_M);
-      this.prof().tx.thrCurve[drag] = Math.round(Math.max(-100, Math.min(100, y * 200 - 100)));
+      pts[drag] = Math.round(Math.max(-100, Math.min(100, y * 200 - 100)));
     });
-    const endDrag = () => {
+    const end = () => {
       if (drag < 0) return;
       drag = -1;
       this.changed();
     };
-    canvas.addEventListener('pointerup', endDrag);
-    canvas.addEventListener('pointercancel', endDrag);
-
-    box.append(
-      el('div', { className: 'row' }, [el('label', { textContent: 'スロットル カーブ' })]),
-      canvas,
-      values,
-      this.checkbox('なめらか（Smooth）', () => this.prof().tx.thrSmooth, (v) => (this.prof().tx.thrSmooth = v)),
-      el('div', { className: 'row' }, [
-        this.button('直線に戻す', () => {
-          this.prof().tx.thrCurve = linearCurve();
-          this.prof().tx.thrSmooth = false;
-          this.refreshAll();
-          this.changed();
-        }),
-      ]),
-    );
-    this.live.push(() => {
-      if (!canvas.offsetParent) return;
-      const tx = this.prof().tx;
-      const pad = this.input.getGamepad();
-      plotCurve(canvas, (x) => txThrottle(x, tx), {
-        live: pad ? this.input.channelValue(pad, 'throttle') : undefined,
-        points: tx.thrCurve.map((v, i) => ({ x: pointX(i), y: pointY(v) })),
-        xLabel: 'スティック →',
-        yLabel: 'チャンネル出力',
-      });
-      values.textContent = `点（スティック -100 / -50 / 0 / 50 / 100 %）: ${tx.thrCurve.map((v) => Math.round(v)).join(' / ')}`;
-    });
-    return box;
+    canvas.addEventListener('pointerup', end);
+    canvas.addEventListener('pointercancel', end);
   }
 
   private buildRates(): HTMLElement {
@@ -644,65 +825,6 @@ export class SettingsUI {
     this.rateCanvas = el('canvas', { width: 360, height: 220, className: 'ratecurve' });
     page.append(this.rateCanvas);
 
-    const fc = this.s.fc;
-    page.append(
-      el('h3', { textContent: 'スロットル（フライトコントローラー）' }),
-      el('p', {
-        className: 'hint',
-        textContent:
-          'Betaflight の thr_mid / thr_expo / throttle_limit / vbat_sag_compensation に相当します。送信機から来たスロットル（「操作」タブの送信機カーブ適用後）をここで加工してミキサーに渡します。',
-      }),
-      this.slider('thr_mid', 0, 1, 0.01, () => fc.thrMid, (v) => (fc.thrMid = v), (v) => `${Math.round(v * 100)}`),
-      this.slider('thr_expo', 0, 1, 0.01, () => fc.thrExpo, (v) => (fc.thrExpo = v), (v) => `${Math.round(v * 100)}`),
-      this.select<ThrottleLimitType>(
-        'throttle_limit_type',
-        [
-          ['off', 'OFF'],
-          ['scale', 'SCALE（全体を縮める）'],
-          ['clip', 'CLIP（上限で頭打ち）'],
-        ],
-        () => fc.throttleLimitType,
-        (v) => (fc.throttleLimitType = v),
-      ),
-      this.slider('throttle_limit_percent', 0.25, 1, 0.01, () => fc.throttleLimitPercent, (v) => (fc.throttleLimitPercent = v), (v) => `${Math.round(v * 100)}`),
-      this.slider('vbat_sag_compensation', 0, 1, 0.01, () => fc.vbatSagComp, (v) => (fc.vbatSagComp = v), (v) => `${Math.round(v * 100)}%`),
-      el('p', {
-        className: 'hint',
-        textContent:
-          'thr_expo を上げると thr_mid のまわりでカーブが寝て、高度の微調整がしやすくなります。thr_mid はホバリング時のスロットルに合わせるのが定番です。' +
-          'vbat_sag_compensation は満充電時のモーター出力を絞り、電圧が下がるにつれて戻すことで、同じスティック位置で同じ推力を保ちます。',
-      }),
-    );
-
-    // hover measurement (what pilots read from the OSD / blackbox)
-    const measured = el('span', { className: 'val' });
-    const applyBtn = this.button('thr_mid に設定', () => {
-      const m = this.hoverMeasurement();
-      if (!m) return;
-      fc.thrMid = Math.round(m.value * 100) / 100;
-      this.refreshAll();
-      this.changed();
-    });
-    page.append(el('div', { className: 'row' }, [el('label', { textContent: 'ホバリング時のスロットル' }), measured, applyBtn]));
-    this.live.push(() => {
-      const m = this.hoverMeasurement();
-      measured.textContent = m ? `${Math.round(m.value * 100)}%${m.live ? '（測定中）' : ''}` : '未測定：水平・一定高度で 2 秒以上ホバリングすると測れます';
-      applyBtn.disabled = !m;
-    });
-
-    this.thrCanvas = el('canvas', { width: 360, height: 220, className: 'ratecurve' });
-    page.append(this.thrCanvas);
-    this.live.push(() => {
-      if (!this.thrCanvas.offsetParent) return;
-      const m = this.hoverMeasurement();
-      plotCurve(this.thrCanvas, (x) => fcThrottle(x, fc), {
-        live: this.input.sticks.throttle,
-        mid: { x: fc.thrMid, y: fcThrottle(fc.thrMid, fc) },
-        hline: m ? { y: throttleLimit(m.value, fc), label: `ホバリング ${Math.round(m.value * 100)}%` } : undefined,
-        xLabel: 'スロットル チャンネル →',
-        yLabel: 'ミキサーへ',
-      });
-    });
     return page;
   }
 

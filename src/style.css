@@ -201,6 +201,45 @@ canvas.curveedit {
   display: block;
   margin-top: 10px;
   border-radius: 6px;
+  max-width: 100%;
+  height: auto;
+}
+.pair {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.pair > .col {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.pair .row {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+.pair .row label {
+  width: 118px;
+  flex: none;
+  font-size: 12px;
+}
+.pair .row input[type='range'] {
+  min-width: 60px;
+}
+.pair .row .val {
+  width: 38px;
+}
+.flow {
+  margin: 6px 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: #0e1420;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: #cde;
+}
+.val.wide {
+  width: auto;
+  text-align: left;
 }
 table.help td {
   padding: 4px 10px 4px 0;

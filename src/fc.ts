@@ -63,6 +63,17 @@ export function fcThrottleInverse(out: number, fc: FcSettings): number {
 }
 
 /**
+ * thr_mid that makes the throttle channel at thr_mid produce the mixer throttle `mixer`
+ * (thr_mid maps to itself through thr_expo, then throttle_limit applies). Null if unreachable.
+ */
+export function thrMidForMixer(mixer: number, fc: FcSettings): number | null {
+  let mid = mixer;
+  if (fc.throttleLimitType === 'scale') mid = mixer / fc.throttleLimitPercent;
+  else if (fc.throttleLimitType === 'clip' && mixer > fc.throttleLimitPercent) return null;
+  return mid > 1 ? null : Math.max(0, mid);
+}
+
+/**
  * Betaflight vbat_sag_compensation: the motor range is attenuated while the battery is above the
  * warning voltage, so the same stick gives about the same thrust from full to empty.
  * Returns the factor the motor range (above idle) is multiplied by: the voltage above the warning

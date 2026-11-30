@@ -8,7 +8,7 @@ import { fmtTime, Hud } from './hud';
 import { InputManager } from './input';
 import { Quad } from './quad';
 import { RaceTracker } from './race';
-import { fcThrottle, fcThrottleInverse, thrCurve } from './fc';
+import { fcThrottle, fcThrottleInverse } from './fc';
 import { loadSettings, saveSettings, STD_BUTTON_NAMES, type ButtonAction, type ViewMode } from './settings';
 import { Tutorial } from './tutorial';
 import { SettingsUI } from './ui';
@@ -265,8 +265,9 @@ function demoBanner(): string {
 }
 
 /**
- * Hover throttle as a pilot would read it from the OSD / blackbox: the throttle after thr_mid/thr_expo
- * (before throttle_limit), averaged while the quad holds altitude level and still.
+ * Hover throttle as a pilot would read it from the blackbox: the mixer throttle (after the transmitter and FC
+ * throttle processing), averaged while the quad holds altitude level and still. Being downstream of all
+ * the shaping, it stays valid when those settings change.
  */
 const hover = { value: NaN, avg: 0, stable: 0 };
 const _up = new THREE.Vector3();
@@ -278,13 +279,13 @@ function measureHover(dt: number): void {
     hover.stable = 0;
     return;
   }
-  const v = thrCurve(input.sticks.throttle, settings.fc);
+  const v = fcThrottle(input.sticks.throttle, settings.fc);
   // restart the average at the start of each steady stretch, keep the last good value meanwhile
   hover.avg = hover.stable === 0 ? v : hover.avg + (v - hover.avg) * (1 - Math.exp(-dt / 1.0));
   hover.stable += dt;
   if (hover.stable > 2) hover.value = hover.avg;
 }
-ui.hoverMeasurement = () => (isFinite(hover.value) ? { value: hover.value, live: hover.stable > 2 } : null);
+ui.hoverMeasurement = () => (isFinite(hover.value) ? { mixer: hover.value, live: hover.stable > 2 } : null);
 
 let last = performance.now();
 function frame(now: number): void {

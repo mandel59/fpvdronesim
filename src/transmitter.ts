@@ -57,6 +57,17 @@ export function txThrottle(t01: number, tx: TxSettings): number {
   return (evalCurve(t01 * 2 - 1, tx.thrCurve, tx.thrSmooth) + 1) / 2;
 }
 
+/** True when the throttle never decreases as the stick goes up (sampled). */
+export function isMonotone(tx: TxSettings): boolean {
+  let prev = -Infinity;
+  for (let i = 0; i <= 200; i++) {
+    const y = txThrottle(i / 200, tx);
+    if (y < prev - 1e-6) return false;
+    prev = y;
+  }
+  return true;
+}
+
 /** Repairs a stored curve (wrong length / non-numbers) in place. */
 export function sanitizeTx(tx: TxSettings): void {
   if (!Array.isArray(tx.thrCurve) || tx.thrCurve.length !== CURVE_POINTS) tx.thrCurve = linearCurve();
