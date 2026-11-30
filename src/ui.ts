@@ -333,8 +333,8 @@ export class SettingsUI {
       ['スロットル', this.buildThrottle()],
       ['レート', this.buildRates()],
       ['機体', this.buildQuad()],
-      ['映像', this.buildVideo()],
       ['シミュレーション', this.buildSim()],
+      ['映像', this.buildVideo()],
       ['ヘルプ', this.buildHelp()],
     ];
     const bar = el('div', { className: 'tabs' });
