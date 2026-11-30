@@ -18,19 +18,20 @@ function valuesOf(s: Settings): PresetValues {
   return { mass, twr, motorTau, dragScale, cameraTilt };
 }
 
-const STANDARD = valuesOf(defaultSettings());
+/** A 5-inch race / freestyle quad. */
+const STANDARD: PresetValues = { mass: 0.65, twr: 7, motorTau: 0.02, dragScale: 1, cameraTilt: 25 };
 
 export const PRESETS: FlightPreset[] = [
   {
     id: 'beginner',
     name: '初心者向け',
-    description: '穏やかな機体：推力重量比 4（ホバリングがスロットル約 40% で、高度を合わせやすい）、地面が見えやすいカメラ角度 12°。',
-    values: { ...STANDARD, twr: 4, cameraTilt: 12 },
+    description: '穏やかな機体：推力重量比 4（ホバリングがスロットル約 40% で、高度を合わせやすい）、地面が見えやすいカメラ角度 12°。初期設定と同じです。',
+    values: valuesOf(defaultSettings()), // the default airframe
   },
   {
     id: 'standard',
     name: '標準（5 インチ機）',
-    description: 'レース・フリースタイル用の 5 インチ機：推力重量比 7、カメラ角度 25°。初期設定と同じです。',
+    description: 'レース・フリースタイル用の 5 インチ機：推力重量比 7、カメラ角度 25°。',
     values: STANDARD,
   },
 ];

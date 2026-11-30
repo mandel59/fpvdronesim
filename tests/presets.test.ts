@@ -7,24 +7,24 @@ import { defaultSettings } from '../src/settings';
 const byId = (id: string) => PRESETS.find((p) => p.id === id)!;
 
 describe('airframe presets', () => {
-  it('the defaults are the standard preset', () => {
-    expect(matchingPreset(defaultSettings())?.id).toBe('standard');
+  it('the defaults are the beginner airframe', () => {
+    expect(matchingPreset(defaultSettings())?.id).toBe('beginner');
   });
 
   it('change only the airframe settings, in place, and are recognised', () => {
     const s = defaultSettings();
     const quad = s.quad;
     const others = JSON.stringify({ rates: s.rates, fc: s.fc, sim: s.sim, video: s.video });
-    applyPreset(s, byId('beginner'));
+    applyPreset(s, byId('standard'));
     expect(s.quad).toBe(quad); // same object (UI controls hold it)
-    expect(s.quad.twr).toBe(4);
-    expect(s.quad.cameraTilt).toBe(12);
+    expect(s.quad.twr).toBe(7);
+    expect(s.quad.cameraTilt).toBe(25);
     expect(JSON.stringify({ rates: s.rates, fc: s.fc, sim: s.sim, video: s.video })).toBe(others); // nothing else touched
-    expect(matchingPreset(s)?.id).toBe('beginner');
+    expect(matchingPreset(s)?.id).toBe('standard');
     s.quad.mass += 0.05;
     expect(matchingPreset(s)).toBeNull();
-    applyPreset(s, byId('standard'));
-    expect(matchingPreset(s)?.id).toBe('standard');
+    applyPreset(s, byId('beginner'));
+    expect(matchingPreset(s)?.id).toBe('beginner');
   });
 
   it('beginner hovers at about 40 % throttle', () => {

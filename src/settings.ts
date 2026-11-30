@@ -266,12 +266,13 @@ export function defaultSettings(): Settings {
       yaw: { center: 70, max: 540, expo: 0.3 },
     },
     fc: defaultFc(),
+    // the beginner airframe (see presets.ts): gentle power and a low camera
     quad: {
       mass: 0.65,
-      twr: 7,
+      twr: 4,
       motorTau: 0.02,
       dragScale: 1,
-      cameraTilt: 25,
+      cameraTilt: 12,
       fov: 115,
     },
     sim: {
