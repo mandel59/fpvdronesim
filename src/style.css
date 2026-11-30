@@ -89,10 +89,16 @@ body {
   background: #243045;
   color: #fff;
 }
+/* settings menu: same size on every tab; only the tab body scrolls */
+#menu .panel {
+  height: min(860px, 92vh);
+}
 .tabbody {
   overflow-y: auto;
   flex: 1;
+  min-height: 0;
   padding-right: 6px;
+  scrollbar-gutter: stable;
 }
 .row {
   display: flex;

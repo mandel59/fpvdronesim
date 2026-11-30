@@ -343,6 +343,7 @@ export class SettingsUI {
         b.classList.add('active');
         body.querySelectorAll('.page').forEach((p) => p.classList.add('hidden'));
         page.classList.remove('hidden');
+        body.scrollTop = 0;
         if (name === 'レート') this.drawRates();
       });
       if (i === 0) b.classList.add('active');
