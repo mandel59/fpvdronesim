@@ -26,7 +26,7 @@ export interface Course {
   scenery: SceneryId;
   /** gates in race order (a lap ends back through the first one) */
   gates: GateSpec[];
-  /** take-off pad; yaw 0 faces -Z */
+  /** take-off pad; yaw 0 faces -Z. Put it on the approach line of the first gate, facing it. */
   start: { x: number; z: number; yaw: number };
   /** where the pilot stands for the line-of-sight view (eye height included) */
   pilot: { x: number; y: number; z: number };
@@ -51,8 +51,10 @@ export const COURSES: Course[] = [
       { x: -28, z: 22, bottom: 0.3 },
       { x: -22, z: -4, bottom: 0.3 },
     ],
-    start: { x: 0, z: 6, yaw: 0 },
-    pilot: { x: -3, y: 1.7, z: 9 },
+    // on the racing line 22 m before gate 1, facing it: take off and fly straight into the first gate
+    start: { x: -14.7, z: -13.7, yaw: -0.74 },
+    // just behind and to the right of the pad, clear of the racing line
+    pilot: { x: -14.4, y: 1.7, z: -8.0 },
   },
 ];
 

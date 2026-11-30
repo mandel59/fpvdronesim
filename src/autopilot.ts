@@ -43,6 +43,11 @@ export interface AutopilotOptions {
 }
 
 const SAMPLES_PER_SEG = 120;
+/** Entry curve control points, as fractions of the start-to-join distance (see buildEntry). */
+const ENTRY_LEAVE = 0.3;
+const ENTRY_ALIGN = 0.4;
+/** The entry joins the loop at least this far from the start (m). */
+const ENTRY_MIN_RUN = 8;
 
 export class Autopilot {
   posGain = 3.5;
@@ -61,6 +66,8 @@ export class Autopilot {
   private idx = -1;
   private entryIdx = 0;
   private entryFrom: Vector3 | null = null;
+  /** loop sample where the entry curve ends */
+  private entryJoin = 0;
   /** integral of vertical velocity error (m/s^2), absorbs unmodelled thrust loss */
   private vertI = 0;
   private opts: AutopilotOptions;
@@ -94,26 +101,50 @@ export class Autopilot {
     this.entryFrom = startPos ? startPos.clone() : null;
   }
 
-  /** Hermite curve from the start (climbing out) into gate 0 along the loop tangent there. */
+  /**
+   * Curve from the start (climbing out) that joins the loop some way before gate 0, so the first
+   * gate is flown exactly like on every later lap. The join point is the loop sample before gate 0
+   * (at least ENTRY_MIN_RUN away) whose tangent best matches the bearing from the start, which keeps
+   * the turn onto the loop small; joining at the gate itself left a curvature jump there.
+   */
   private buildEntry(from: Vector3): void {
-    const end = this.path[0];
     const p0 = from.clone().add(new Vector3(0, 1.2, 0));
+    const N = this.path.length;
+    const bearing = new Vector3();
+    let join = 0, bestCost = Infinity;
+    // candidates: the segment leading into gate 0 (and the start of the one before it)
+    for (let back = 10; back <= SAMPLES_PER_SEG * 1.5; back++) {
+      const i = (N - back) % N;
+      const c = this.path[i];
+      bearing.subVectors(c.p, p0);
+      bearing.y = 0;
+      const dist = bearing.length();
+      if (dist < ENTRY_MIN_RUN) continue;
+      const ht = new Vector3(c.t.x, 0, c.t.z).normalize();
+      if (bearing.dot(ht) <= 0) continue; // behind the start (would mean flying backwards)
+      const cost = bearing.normalize().angleTo(ht) + 0.002 * dist; // small turn, then short run
+      if (cost < bestCost) { bestCost = cost; join = i; }
+    }
+    this.entryJoin = join;
+    const end = this.path[join];
     const p1 = end.p;
     const L = p0.distanceTo(p1);
+    // cubic Bezier: leaves the start towards the join point, arrives along the loop tangent
     const toGate = new Vector3().subVectors(p1, p0);
     toGate.y = 0;
-    const t0 = toGate.lengthSq() > 1e-6 ? toGate.normalize().multiplyScalar(L) : end.t.clone().multiplyScalar(L);
-    const t1 = end.t.clone().multiplyScalar(L);
-    const M = Math.max(40, Math.round(L * 4));
+    const d0 = toGate.lengthSq() > 1e-6 ? toGate.normalize() : end.t.clone();
+    const c1 = p0.clone().addScaledVector(d0, L * ENTRY_LEAVE);
+    const c2 = p1.clone().addScaledVector(end.t, -L * ENTRY_ALIGN);
     const e = this.entry;
     e.length = 0;
+    const M = Math.max(40, Math.round(L * 4));
     for (let j = 0; j <= M; j++) {
-      const u = j / M, u2 = u * u, u3 = u2 * u;
+      const u = j / M, w = 1 - u;
       const p = new Vector3()
-        .addScaledVector(p0, 2 * u3 - 3 * u2 + 1)
-        .addScaledVector(t0, u3 - 2 * u2 + u)
-        .addScaledVector(p1, -2 * u3 + 3 * u2)
-        .addScaledVector(t1, u3 - u2);
+        .addScaledVector(p0, w * w * w)
+        .addScaledVector(c1, 3 * w * w * u)
+        .addScaledVector(c2, 3 * w * u * u)
+        .addScaledVector(p1, u * u * u);
       e.push({ p, t: new Vector3(), k: new Vector3(), v: 0, seg: -1 });
     }
     const at = (i: number) => e[Math.max(0, Math.min(e.length - 1, i))];
@@ -122,7 +153,7 @@ export class Autopilot {
       const ds = at(i + 1).p.distanceTo(at(i - 1).p);
       at(i).k.subVectors(at(i + 1).t, at(i - 1).t).divideScalar(Math.max(ds, 1e-6));
     }
-    // speed: from standstill, curvature-limited, arriving at the loop's speed at gate 0
+    // speed: from standstill, curvature-limited, arriving at the loop's speed at the join
     const { maxSpeed, latAccel, accel, decel } = this.opts;
     for (const pt of e) pt.v = Math.min(maxSpeed, Math.sqrt(latAccel / Math.max(pt.k.length(), 1e-6)));
     e[e.length - 1].v = Math.min(e[e.length - 1].v, end.v);
@@ -217,9 +248,9 @@ export class Autopilot {
         if (d < bestD) { bestD = d; best = j; }
       }
       this.entryIdx = best;
-      if (best >= e.length - 2 || nextGate !== 0) {
+      if (best >= e.length - 2) {
         this.entry.length = 0;
-        this.idx = 0; // gate 0 on the loop
+        this.idx = this.entryJoin; // carry on along the loop from where the entry joined it
       }
     }
     if (this.entry.length) {
