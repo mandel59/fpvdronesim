@@ -279,6 +279,20 @@ export function profileFromSaved(id: string, saved: unknown): InputProfile {
   return base;
 }
 
+/**
+ * Overwrites `target` with `src` while keeping the identity of every nested object, so UI
+ * controls that hold a reference to e.g. `settings.rates` keep working after a reset.
+ */
+export function replaceInPlace(target: Record<string, unknown>, src: Record<string, unknown>): void {
+  for (const k of Object.keys(target)) if (!(k in src)) delete target[k];
+  for (const [k, v] of Object.entries(src)) {
+    const t = target[k];
+    const plain = (o: unknown): o is Record<string, unknown> => !!o && typeof o === 'object' && !Array.isArray(o);
+    if (plain(t) && plain(v)) replaceInPlace(t, v);
+    else target[k] = v;
+  }
+}
+
 /** Earlier versions stored { throttle: { mid, expo, limit } }; map it onto the Betaflight-style fields. */
 export function migrateThrottle(s: Settings, parsed: unknown): void {
   const p = parsed as { fc?: unknown; throttle?: { mid?: unknown; expo?: unknown; limit?: unknown } } | null;

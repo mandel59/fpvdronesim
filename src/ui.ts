@@ -9,6 +9,7 @@ import {
   defaultSettings,
   INPUT_PRESETS,
   assignButton,
+  replaceInPlace,
   saveSettings,
   STD_BUTTON_NAMES,
   type ButtonAction,
@@ -307,7 +308,8 @@ export class SettingsUI {
     const footer = el('div', { className: 'footer' }, [
       this.button('すべて初期化', () => {
         if (!confirm('すべての設定を初期値に戻しますか？')) return;
-        Object.assign(this.s, defaultSettings());
+        // in place: controls keep references to nested objects (rates, fc, quad, ...)
+        replaceInPlace(this.s as unknown as Record<string, unknown>, defaultSettings() as unknown as Record<string, unknown>);
         this.refreshAll();
         this.changed();
       }),

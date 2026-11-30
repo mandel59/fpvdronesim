@@ -1,4 +1,25 @@
 import { describe, expect, it } from 'vitest';
+import { defaultSettings, replaceInPlace } from '../src/settings';
+
+describe('reset all settings', () => {
+  it('keeps nested object identity so controls bound to them keep working', () => {
+    const s = defaultSettings();
+    const rates = s.rates, roll = s.rates.roll, fc = s.fc;
+    s.rates.roll.max = 999;
+    s.fc.thrMid = 0.3;
+    s.input.profiles['pad'] = {} as never;
+    replaceInPlace(s as unknown as Record<string, unknown>, defaultSettings() as unknown as Record<string, unknown>);
+    expect(s.rates).toBe(rates);
+    expect(s.rates.roll).toBe(roll);
+    expect(s.fc).toBe(fc);
+    expect(s.rates.roll.max).toBe(670);
+    expect(s.fc.thrMid).toBe(0.5);
+    expect(s.input.profiles).toEqual({});
+    // later edits through the old references are visible
+    rates.roll.max = 800;
+    expect(s.rates.roll.max).toBe(800);
+  });
+});
 import { assignButton, BUTTON_ACTIONS, INPUT_PRESETS, profileFromSaved } from '../src/settings';
 
 const STD_ID = 'Xbox Controller (STANDARD GAMEPAD Vendor: 045e Product: 028e)';
