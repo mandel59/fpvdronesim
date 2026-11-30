@@ -1002,14 +1002,17 @@ export class SettingsUI {
         (x) => (v.stabilizer = x),
         () => this.D.video.stabilizer,
       ),
-      this.checkbox('水平維持', () => v.horizonLock, (x) => (v.horizonLock = x), () => this.D.video.horizonLock),
       el('p', {
         className: 'hint',
         textContent:
-          'スタビライザーは電子式手ブレ補正（DJI RockSteady / GoPro HyperSmooth / Gyroflow と同じ考え方）です。映像の周りを切り詰めて（視野が狭くなります）、' +
+          '電子式手ブレ補正（DJI RockSteady / GoPro HyperSmooth / Gyroflow と同じ考え方）です。映像の周りを切り詰めて（視野が狭くなります）、' +
           'その余白の範囲で細かい揺れを打ち消します。大きく速い動きは余白を超えるので、そのまま映ります。' +
-          'リアルタイムでかけるぶん映像が少し遅れるため、実機の FPV でも操縦用の映像にはかけず、録画にだけかけるのが一般的です。' +
-          '水平維持（ホライズンロック）は機体がロールしても地平線を水平に保ちます（見やすい反面、機体の傾きが映像から分からなくなります）。',
+          'リアルタイムでかけるぶん映像が少し遅れるため、実機の FPV でも操縦用の映像にはかけず、録画にだけかけるのが一般的です。',
+      }),
+      this.checkbox('水平維持', () => v.horizonLock, (x) => (v.horizonLock = x), () => this.D.video.horizonLock),
+      el('p', {
+        className: 'hint',
+        textContent: 'ホライズンロックとも呼ばれます。機体がロールしても地平線を水平に保ちます（見やすい反面、機体の傾きが映像から分からなくなります）。',
       }),
       el('h3', { textContent: 'グラフィック' }),
       this.checkbox('影', () => gr.shadows, (x) => (gr.shadows = x), () => this.D.graphics.shadows),
