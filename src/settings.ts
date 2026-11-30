@@ -1,4 +1,5 @@
 import type { RateAxis } from './rates';
+import type { StabMode } from './stabilizer';
 import { defaultFc, type FcSettings } from './fc';
 import { defaultTx, sanitizeTx, type TxSettings } from './transmitter';
 
@@ -109,6 +110,12 @@ export interface Settings {
   graphics: {
     shadows: boolean;
     pixelRatio: number;
+  };
+  video: {
+    /** electronic image stabilization of the FPV camera */
+    stabilizer: StabMode;
+    /** keep the FPV horizon level (roll removed) */
+    horizonLock: boolean;
   };
   audio: {
     enabled: boolean;
@@ -233,6 +240,10 @@ export function defaultSettings(): Settings {
       shadows: true,
       pixelRatio: Math.min(2, globalThis.devicePixelRatio ?? 1),
     },
+    video: {
+      stabilizer: 'off',
+      horizonLock: false,
+    },
     audio: {
       enabled: true,
       volume: 0.5,
@@ -314,6 +325,7 @@ export function loadSettings(): Settings {
       const parsed = JSON.parse(raw);
       mergeInto(s as unknown as Record<string, unknown>, parsed);
       migrateThrottle(s, parsed);
+      if (!['off', 'normal', 'strong'].includes(s.video.stabilizer)) s.video.stabilizer = 'off';
       // profiles are a dynamic map: merge each one onto a full default profile
       const profiles = parsed?.input?.profiles;
       if (profiles && typeof profiles === 'object') {

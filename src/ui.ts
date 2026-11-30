@@ -1,6 +1,7 @@
 import type { InputManager } from './input';
 import { actualRate } from './rates';
 import { fcThrottle, fcThrottleInverse, thrMidForMixer, type ThrottleLimitType } from './fc';
+import type { StabMode } from './stabilizer';
 import { stickForMixer, throttlePath } from './throttlePath';
 import { CURVE_POINTS, isMonotone, linearCurve, txExpo, txThrottle } from './transmitter';
 import {
@@ -332,6 +333,7 @@ export class SettingsUI {
       ['スロットル', this.buildThrottle()],
       ['レート', this.buildRates()],
       ['機体', this.buildQuad()],
+      ['映像', this.buildVideo()],
       ['シミュレーション', this.buildSim()],
       ['ヘルプ', this.buildHelp()],
     ];
@@ -971,8 +973,6 @@ export class SettingsUI {
   private buildQuad(): HTMLElement {
     const q = this.s.quad;
     return el('div', {}, [
-      this.slider('カメラ角度', 0, 70, 1, () => q.cameraTilt, (v) => (q.cameraTilt = v), (v) => `${v}°`, () => this.D.quad.cameraTilt),
-      this.slider('視野角 (水平)', 60, 150, 1, () => q.fov, (v) => (q.fov = v), (v) => `${v}°`, () => this.D.quad.fov),
       this.slider('重量', 0.25, 1.5, 0.01, () => q.mass, (v) => (q.mass = v), (v) => `${Math.round(v * 1000)} g`, () => this.D.quad.mass),
       this.slider('推力重量比', 2, 14, 0.1, () => q.twr, (v) => (q.twr = v), (v) => v.toFixed(1), () => this.D.quad.twr),
       this.slider('モーター応答', 0.005, 0.08, 0.001, () => q.motorTau, (v) => (q.motorTau = v), (v) => `${(v * 1000).toFixed(0)} ms`, () => this.D.quad.motorTau),
@@ -980,21 +980,53 @@ export class SettingsUI {
     ]);
   }
 
+  /** Video: what you see (view, FPV camera, image stabilization) and rendering quality. */
+  private buildVideo(): HTMLElement {
+    const m = this.s.sim;
+    const q = this.s.quad;
+    const v = this.s.video;
+    const gr = this.s.graphics;
+    return el('div', {}, [
+      this.select('視点', [['fpv', 'FPV'], ['chase', '追従'], ['los', '目視 (LOS)']], () => m.view, (x) => (m.view = x), () => this.D.sim.view),
+      el('h3', { textContent: 'FPV カメラ' }),
+      this.slider('カメラ角度', 0, 70, 1, () => q.cameraTilt, (x) => (q.cameraTilt = x), (x) => `${x}°`, () => this.D.quad.cameraTilt),
+      this.slider('視野角 (水平)', 60, 150, 1, () => q.fov, (x) => (q.fov = x), (x) => `${x}°`, () => this.D.quad.fov),
+      this.select<StabMode>(
+        'スタビライザー',
+        [
+          ['off', 'オフ'],
+          ['normal', '標準（クロップ 10%）'],
+          ['strong', '強（クロップ 20%）'],
+        ],
+        () => v.stabilizer,
+        (x) => (v.stabilizer = x),
+        () => this.D.video.stabilizer,
+      ),
+      this.checkbox('水平維持', () => v.horizonLock, (x) => (v.horizonLock = x), () => this.D.video.horizonLock),
+      el('p', {
+        className: 'hint',
+        textContent:
+          'スタビライザーは電子式手ブレ補正（DJI RockSteady / GoPro HyperSmooth / Gyroflow と同じ考え方）です。映像の周りを切り詰めて（視野が狭くなります）、' +
+          'その余白の範囲で細かい揺れを打ち消します。大きく速い動きは余白を超えるので、そのまま映ります。' +
+          'リアルタイムでかけるぶん映像が少し遅れるため、実機の FPV でも操縦用の映像にはかけず、録画にだけかけるのが一般的です。' +
+          '水平維持（ホライズンロック）は機体がロールしても地平線を水平に保ちます（見やすい反面、機体の傾きが映像から分からなくなります）。',
+      }),
+      el('h3', { textContent: 'グラフィック' }),
+      this.checkbox('影', () => gr.shadows, (x) => (gr.shadows = x), () => this.D.graphics.shadows),
+      this.slider('解像度スケール', 0.5, 2, 0.25, () => gr.pixelRatio, (x) => (gr.pixelRatio = x), (x) => `×${x}`, () => this.D.graphics.pixelRatio),
+    ]);
+  }
+
   private buildSim(): HTMLElement {
     const m = this.s.sim;
-    const gr = this.s.graphics;
     return el('div', {}, [
       this.select('フライトモード', [['acro', 'アクロ (Rate)'], ['angle', 'アングル (自動水平)']], () => m.mode, (v) => (m.mode = v), () => this.D.sim.mode),
       this.slider('アングル最大傾き', 20, 85, 1, () => m.maxAngle, (v) => (m.maxAngle = v), (v) => `${v}°`, () => this.D.sim.maxAngle),
       this.checkbox('スティック位置を表示', () => m.showSticks, (v) => (m.showSticks = v), () => this.D.sim.showSticks),
-      this.select('視点', [['fpv', 'FPV'], ['chase', '追従'], ['los', '目視 (LOS)']], () => m.view, (v) => (m.view = v), () => this.D.sim.view),
       this.checkbox('クラッシュ判定', () => m.crash, (v) => (m.crash = v), () => this.D.sim.crash),
       this.slider('クラッシュ速度', 2, 25, 0.5, () => m.crashSpeed, (v) => (m.crashSpeed = v), (v) => `${v} m/s`, () => this.D.sim.crashSpeed),
       this.checkbox('バッテリー消耗・電圧降下', () => m.battery, (v) => (m.battery = v), () => this.D.sim.battery),
       this.slider('乱気流', 0, 2, 0.05, () => m.turbulence, (v) => (m.turbulence = v), (v) => v.toFixed(2), () => this.D.sim.turbulence),
-      el('h3', { textContent: 'グラフィック' }),
-      this.checkbox('影', () => gr.shadows, (v) => (gr.shadows = v), () => this.D.graphics.shadows),
-      this.slider('解像度スケール', 0.5, 2, 0.25, () => gr.pixelRatio, (v) => (gr.pixelRatio = v), (v) => `×${v}`, () => this.D.graphics.pixelRatio),
       el('h3', { textContent: 'サウンド' }),
       this.checkbox('モーター音', () => this.s.audio.enabled, (v) => (this.s.audio.enabled = v), () => this.D.audio.enabled),
       this.slider('音量', 0, 1, 0.05, () => this.s.audio.volume, (v) => (this.s.audio.volume = v), (v) => `${Math.round(v * 100)}%`, () => this.D.audio.volume),

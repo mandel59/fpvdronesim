@@ -7,6 +7,7 @@ import { createDroneModel } from './droneModel';
 import { fmtTime, Hud } from './hud';
 import { InputManager } from './input';
 import { Quad } from './quad';
+import { CameraStabilizer, stabFovScale } from './stabilizer';
 import { RaceTracker } from './race';
 import { fcThrottle, fcThrottleInverse } from './fc';
 import { loadSettings, saveSettings, STD_BUTTON_NAMES, type ButtonAction, type ViewMode } from './settings';
@@ -38,8 +39,11 @@ scene.add(droneRoot);
 const fpvMount = new THREE.Object3D();
 fpvMount.position.set(0, 0.012, -0.085);
 droneRoot.add(fpvMount);
+// the FPV camera follows the mount each frame (through the stabilizer) instead of being parented to it
 const fpvCam = new THREE.PerspectiveCamera(80, 1, 0.05, 4000);
-fpvMount.add(fpvCam);
+scene.add(fpvCam);
+const stabilizer = new CameraStabilizer();
+const _mountQ = new THREE.Quaternion();
 const extCam = new THREE.PerspectiveCamera(70, 1, 0.05, 4000);
 scene.add(extCam);
 
@@ -73,13 +77,15 @@ function resetDrone(): void {
   flightTime = 0;
   input.resetKeyboardThrottle();
   extCam.position.copy(world.start.pos).add(new THREE.Vector3(0, 1, 3));
+  stabilizer.reset();
 }
 
 function applySettings(): void {
   quad.configure({ ...settings.quad, ...settings.sim, vbatSagComp: settings.fc.vbatSagComp });
   const ov = tutorial.overrides;
   if (ov) quad.configure(ov);
-  fpvCam.rotation.set(THREE.MathUtils.degToRad(settings.quad.cameraTilt), 0, 0);
+  fpvMount.rotation.set(THREE.MathUtils.degToRad(settings.quad.cameraTilt), 0, 0);
+  stabilizer.reset();
   world.sun.castShadow = settings.graphics.shadows;
   renderer.setPixelRatio(settings.graphics.pixelRatio);
   onResize();
@@ -90,7 +96,9 @@ function onResize(): void {
   renderer.setSize(w, h);
   const aspect = w / h;
   const hfov = THREE.MathUtils.degToRad(settings.quad.fov);
-  fpvCam.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(hfov / 2) / aspect));
+  // electronic stabilization crops the image: the visible field of view shrinks
+  const half = Math.tan(hfov / 2) * stabFovScale(settings.video.stabilizer);
+  fpvCam.fov = THREE.MathUtils.radToDeg(2 * Math.atan(half / aspect));
   fpvCam.aspect = aspect;
   fpvCam.updateProjectionMatrix();
   extCam.aspect = aspect;
@@ -209,7 +217,14 @@ function stepPhysics(dt: number): void {
 function updateCameras(dt: number): THREE.Camera {
   const view = settings.sim.view;
   model.group.visible = view !== 'fpv';
-  if (view === 'fpv') return fpvCam;
+  if (view === 'fpv') {
+    droneRoot.updateMatrixWorld();
+    fpvMount.getWorldPosition(fpvCam.position);
+    fpvMount.getWorldQuaternion(_mountQ);
+    fpvCam.quaternion.copy(stabilizer.update(_mountQ, dt, settings.video.stabilizer, settings.video.horizonLock));
+    return fpvCam;
+  }
+  stabilizer.reset();
   if (view === 'chase') {
     const fwd = tmp.set(0, 0, -1).applyQuaternion(quad.q);
     fwd.y = 0;
