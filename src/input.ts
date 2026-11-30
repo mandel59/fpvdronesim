@@ -1,4 +1,5 @@
 import type { Sticks } from './controller';
+import { txExpo, txThrottle } from './transmitter';
 import { BUTTON_ACTIONS, CHANNELS, defaultProfileFor, saveSettings, type ButtonAction, type Channel, type InputProfile, type Settings } from './settings';
 
 export type Action = ButtonAction;
@@ -109,13 +110,18 @@ export class InputManager {
     return Math.sign(v) * ((Math.abs(v) - db) / (1 - db));
   }
 
+  /** Applies the transmitter-side shaping (EdgeTX expo / throttle curve) to a channel value. */
+  txValue(p: InputProfile, ch: Channel, v: number): number {
+    return ch === 'throttle' ? txThrottle(v, p.tx) : txExpo(v, p.tx.expo[ch]);
+  }
+
   update(dt: number): void {
     const pad = this.settings.input.source === 'auto' ? this.getGamepad() : null;
     if (pad) {
       this.source = 'gamepad';
       this.gamepadName = pad.id;
-      for (const ch of CHANNELS) this.sticks[ch] = this.channelValue(pad, ch);
       const p = this.profileFor(pad);
+      for (const ch of CHANNELS) this.sticks[ch] = this.txValue(p, ch, this.channelValue(pad, ch));
       const btn = pad.buttons.map((b) => b.pressed);
       if (!this.suppressButtons) {
         for (const a of BUTTON_ACTIONS) {

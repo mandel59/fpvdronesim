@@ -1,5 +1,6 @@
 import { Quaternion, Vector3 } from 'three';
 import type { CollisionWorld } from './collision';
+import { sagMotorRange } from './fc';
 
 /*
  * Body frame (same as three.js): +X right, +Y up (thrust axis), -Z forward.
@@ -35,6 +36,7 @@ export class Battery {
     this.usedAh = 0;
     this.current = 0;
     this.voltage = this.cells * 4.2;
+    this.vFiltered = this.voltage;
   }
 
   get soc(): number {
@@ -50,7 +52,12 @@ export class Battery {
     this.current = current;
     this.usedAh += (current * dt) / 3600;
     this.voltage = Math.max(0, this.cells * this.cellOcv() - current * this.resistance);
+    // the FC's low-pass filtered voltage reading (used by sag compensation)
+    this.vFiltered += (this.voltage - this.vFiltered) * (1 - Math.exp(-dt / 0.3));
   }
+
+  /** Low-pass filtered voltage as the flight controller sees it. */
+  vFiltered = 16.8;
 }
 
 export interface QuadConfig {
@@ -62,6 +69,8 @@ export interface QuadConfig {
   crashSpeed: number;
   battery: boolean;
   turbulence: number;
+  /** Betaflight vbat_sag_compensation, 0..1 */
+  vbatSagComp: number;
 }
 
 interface Motor {
@@ -123,6 +132,7 @@ export class Quad {
   crashSpeed = 9;
   batteryEnabled = true;
   turbulence = 0.5;
+  vbatSagComp = 0;
 
   // contact model
   contactK = 4000;
@@ -186,6 +196,13 @@ export class Quad {
     if (cfg.crashSpeed !== undefined) this.crashSpeed = cfg.crashSpeed;
     if (cfg.battery !== undefined) this.batteryEnabled = cfg.battery;
     if (cfg.turbulence !== undefined) this.turbulence = cfg.turbulence;
+    if (cfg.vbatSagComp !== undefined) this.vbatSagComp = cfg.vbatSagComp;
+  }
+
+  /** Motor range factor applied by the FC's sag compensation (1 = none). */
+  get motorRangeScale(): number {
+    if (!this.batteryEnabled) return 1;
+    return sagMotorRange(this.battery.vFiltered, this.battery.cells, this.vbatSagComp);
   }
 
   /** Max thrust of one motor at nominal voltage (N). */
@@ -272,7 +289,12 @@ export class Quad {
       let shift = 0;
       if (tBase + hi > tMax) shift = tMax - (tBase + hi);
       else if (tBase + lo < tMin) shift = tMin - (tBase + lo);
-      for (let i = 0; i < 4; i++) cmd[i] = invThrustCurve((tBase + dT[i] + shift) / tMax);
+      // vbat_sag_compensation: attenuate the motor range above idle (Betaflight does this after mixing)
+      const rs = this.motorRangeScale;
+      for (let i = 0; i < 4; i++) {
+        const u = invThrustCurve((tBase + dT[i] + shift) / tMax);
+        cmd[i] = this.idle + (u - this.idle) * rs;
+      }
     }
 
     // ---------------- motors & forces

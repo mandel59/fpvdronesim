@@ -188,6 +188,10 @@ table.map td {
   gap: 8px;
   margin: 3px 0;
 }
+canvas.curveedit {
+  cursor: ns-resize;
+  touch-action: none;
+}
 .hint {
   font-size: 13px;
   color: #aab;

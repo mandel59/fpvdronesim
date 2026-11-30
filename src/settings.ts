@@ -1,5 +1,6 @@
 import type { RateAxis } from './rates';
-import type { ThrottleCurve } from './throttle';
+import { defaultFc, type FcSettings } from './fc';
+import { defaultTx, sanitizeTx, type TxSettings } from './transmitter';
 
 export type FlightMode = 'acro' | 'angle';
 export type ViewMode = 'fpv' | 'chase' | 'los';
@@ -73,6 +74,8 @@ export interface InputProfile {
   deadband: number;
   buttons: Record<ButtonAction, number>;
   rumble: boolean;
+  /** transmitter-side (EdgeTX-like) stick shaping */
+  tx: TxSettings;
 }
 
 export interface Settings {
@@ -83,7 +86,8 @@ export interface Settings {
     profiles: Record<string, InputProfile>;
   };
   rates: Record<'roll' | 'pitch' | 'yaw', RateAxis>;
-  throttle: ThrottleCurve;
+  /** flight-controller (Betaflight-like) throttle processing */
+  fc: FcSettings;
   quad: {
     mass: number;
     twr: number;
@@ -152,6 +156,7 @@ export const INPUT_PRESETS: Record<string, InputPreset> = {
       deadband: 0.08,
       buttons: { ...STANDARD_BUTTONS },
       rumble: true,
+      tx: defaultTx(),
     }),
   },
   gamepadTrigger: {
@@ -183,6 +188,7 @@ export const INPUT_PRESETS: Record<string, InputPreset> = {
       deadband: 0.02,
       buttons: { ...NO_BUTTONS },
       rumble: false,
+      tx: defaultTx(),
     }),
   },
 };
@@ -204,7 +210,7 @@ export function defaultSettings(): Settings {
       pitch: { center: 70, max: 670, expo: 0.54 },
       yaw: { center: 70, max: 540, expo: 0.3 },
     },
-    throttle: { mid: 0.5, expo: 0, limit: 1 },
+    fc: defaultFc(),
     quad: {
       mass: 0.65,
       twr: 7,
@@ -269,7 +275,21 @@ export function profileFromSaved(id: string, saved: unknown): InputProfile {
       if (b >= 0 && BUTTON_ACTIONS.some((o) => o !== a && base.buttons[o] === b)) base.buttons[a] = -1;
     }
   }
+  sanitizeTx(base.tx);
   return base;
+}
+
+/** Earlier versions stored { throttle: { mid, expo, limit } }; map it onto the Betaflight-style fields. */
+export function migrateThrottle(s: Settings, parsed: unknown): void {
+  const p = parsed as { fc?: unknown; throttle?: { mid?: unknown; expo?: unknown; limit?: unknown } } | null;
+  if (!p || p.fc || !p.throttle) return;
+  const { mid, expo, limit } = p.throttle;
+  if (typeof mid === 'number') s.fc.thrMid = mid;
+  if (typeof expo === 'number') s.fc.thrExpo = expo;
+  if (typeof limit === 'number' && limit < 1) {
+    s.fc.throttleLimitType = 'scale';
+    s.fc.throttleLimitPercent = limit;
+  }
 }
 
 export function loadSettings(): Settings {
@@ -279,6 +299,7 @@ export function loadSettings(): Settings {
     if (raw) {
       const parsed = JSON.parse(raw);
       mergeInto(s as unknown as Record<string, unknown>, parsed);
+      migrateThrottle(s, parsed);
       // profiles are a dynamic map: merge each one onto a full default profile
       const profiles = parsed?.input?.profiles;
       if (profiles && typeof profiles === 'object') {

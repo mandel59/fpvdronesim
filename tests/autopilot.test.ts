@@ -8,11 +8,11 @@ import { addGateColliders, buildGates, START } from '../src/track';
 
 const DT = 0.001;
 
-function flyDemo(seconds: number, battery = false) {
+function flyDemo(seconds: number, battery = false, vbatSagComp = 0) {
   const gates = buildGates();
   const world = new CollisionWorld();
   addGateColliders(world, gates);
-  const quad = new Quad({ turbulence: 0.5, battery, crash: true, crashSpeed: 9 });
+  const quad = new Quad({ turbulence: 0.5, battery, crash: true, crashSpeed: 9, vbatSagComp });
   quad.reset(START.pos, START.yaw);
   quad.armed = true;
   const race = new RaceTracker(gates);
@@ -50,6 +50,13 @@ describe('autopilot demo', () => {
   it('still completes a lap with battery sag enabled', () => {
     const r = flyDemo(45, true);
     expect(r.quad.crashed).toBe(false);
+    expect(r.race.laps.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('accounts for the FC sag compensation', () => {
+    const r = flyDemo(45, true, 1);
+    expect(r.quad.crashed).toBe(false);
+    expect(r.hardHits).toBe(0);
     expect(r.race.laps.length).toBeGreaterThanOrEqual(1);
   });
 });

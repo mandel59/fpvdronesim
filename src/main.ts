@@ -8,7 +8,7 @@ import { fmtTime, Hud } from './hud';
 import { InputManager } from './input';
 import { Quad } from './quad';
 import { RaceTracker } from './race';
-import { throttleCurve } from './throttle';
+import { fcThrottle, fcThrottleInverse, thrCurve } from './fc';
 import { loadSettings, saveSettings, STD_BUTTON_NAMES, type ButtonAction, type ViewMode } from './settings';
 import { Tutorial } from './tutorial';
 import { SettingsUI } from './ui';
@@ -76,7 +76,7 @@ function resetDrone(): void {
 }
 
 function applySettings(): void {
-  quad.configure({ ...settings.quad, ...settings.sim });
+  quad.configure({ ...settings.quad, ...settings.sim, vbatSagComp: settings.fc.vbatSagComp });
   const ov = tutorial.overrides;
   if (ov) quad.configure(ov);
   fpvCam.rotation.set(THREE.MathUtils.degToRad(settings.quad.cameraTilt), 0, 0);
@@ -108,7 +108,15 @@ const tutorial = new Tutorial({
   applySettings,
   chime: () => settings.audio.enabled && audio.chime(settings.audio.volume),
 });
-const demo = new DemoMode({ quad, race, input, gates: world.gates, resetDrone, flash: showFlash });
+const demo = new DemoMode({
+  quad,
+  race,
+  input,
+  gates: world.gates,
+  resetDrone,
+  flash: showFlash,
+  throttleToStick: (out) => fcThrottleInverse(out, settings.fc),
+});
 tutorial.onDemo = () => startDemo();
 function startDemo(): void {
   if (tutorial.active) tutorial.stop();
@@ -178,7 +186,7 @@ function stepPhysics(dt: number): void {
     if (demo.active) throttle = demo.control(h, rateSp);
     else {
       rateSetpoint(input.sticks, quad, settings, rateSp);
-      throttle = throttleCurve(input.sticks.throttle, settings.throttle);
+      throttle = fcThrottle(input.sticks.throttle, settings.fc);
     }
     prevPos.copy(quad.pos);
     quad.step(h, throttle, rateSp, world.collision);
@@ -256,6 +264,28 @@ function demoBanner(): string {
   return parts.join(' ・ ');
 }
 
+/**
+ * Hover throttle as a pilot would read it from the OSD / blackbox: the throttle after thr_mid/thr_expo
+ * (before throttle_limit), averaged while the quad holds altitude level and still.
+ */
+const hover = { value: NaN, avg: 0, stable: 0 };
+const _up = new THREE.Vector3();
+function measureHover(dt: number): void {
+  const level = quad.upInBody(_up).y > Math.cos(THREE.MathUtils.degToRad(10));
+  const steady =
+    quad.armed && !quad.crashed && !demo.active && !quad.grounded && quad.pos.y > 0.5 && Math.abs(quad.vel.y) < 0.3 && quad.vel.length() < 2 && level;
+  if (!steady) {
+    hover.stable = 0;
+    return;
+  }
+  const v = thrCurve(input.sticks.throttle, settings.fc);
+  // restart the average at the start of each steady stretch, keep the last good value meanwhile
+  hover.avg = hover.stable === 0 ? v : hover.avg + (v - hover.avg) * (1 - Math.exp(-dt / 1.0));
+  hover.stable += dt;
+  if (hover.stable > 2) hover.value = hover.avg;
+}
+ui.hoverMeasurement = () => (isFinite(hover.value) ? { value: hover.value, live: hover.stable > 2 } : null);
+
 let last = performance.now();
 function frame(now: number): void {
   requestAnimationFrame(frame);
@@ -277,6 +307,7 @@ function frame(now: number): void {
   if (running) {
     stepPhysics(dt);
     if (quad.armed) flightTime += dt;
+    measureHover(dt);
   }
   tutorial.update(dt, running);
 
@@ -324,7 +355,8 @@ function frame(now: number): void {
     crashed: quad.crashed,
     needThrottleDown,
     paused,
-    throttle: demo.active ? demo.throttle : throttleCurve(input.sticks.throttle, settings.throttle),
+    // like Betaflight's OSD: the throttle channel (after the transmitter), not the motor command
+    throttle: demo.active ? fcThrottleInverse(demo.throttle, settings.fc) : input.sticks.throttle,
     speedKmh: quad.vel.length() * 3.6,
     altitude: quad.pos.y,
     voltage: b.voltage,
@@ -353,5 +385,5 @@ function frame(now: number): void {
 applySettings();
 resetDrone();
 tutorial.offerIfFirstVisit();
-if (import.meta.env.DEV) Object.assign(window, { __sim: { quad, settings, race, fpvCam, world, scene, model, audio, tutorial, demo } });
+if (import.meta.env.DEV) Object.assign(window, { __sim: { quad, settings, race, fpvCam, world, scene, model, audio, tutorial, demo, input, ui } });
 requestAnimationFrame(frame);

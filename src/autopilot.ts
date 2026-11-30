@@ -198,7 +198,8 @@ export class Autopilot {
       const inflow = Math.min(1.15, Math.max(0.25, 1 - vAxial / (60 * u + 10)));
       u = invThrustCurve(perMotor / inflow);
     }
-    const throttle = Math.max(0, Math.min(1, (u - quad.idle) / (1 - quad.idle)));
+    // undo the FC's sag-compensation range attenuation (applied in the mixer)
+    const throttle = Math.max(0, Math.min(1, (u - quad.idle) / ((1 - quad.idle) * quad.motorRangeScale)));
 
     // desired attitude: body up = thrust direction, nose along the path
     const head = this._head.copy(ahead.t);

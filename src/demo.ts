@@ -11,6 +11,8 @@ export interface DemoHost {
   gates: Gate[];
   resetDrone: () => void;
   flash: (msg: string) => void;
+  /** throttle-channel value that makes the FC output this mixer throttle */
+  throttleToStick: (out: number) => number;
 }
 
 /**
@@ -49,7 +51,7 @@ export class DemoMode {
     this.h.race.best = this.savedBest;
     this.h.race.reset();
     if (takeover) {
-      this.h.input.setKeyboardThrottle(this.throttle);
+      this.h.input.setKeyboardThrottle(this.h.throttleToStick(this.throttle));
       this.h.flash('YOU HAVE CONTROL');
     } else {
       this.h.resetDrone();
@@ -76,7 +78,7 @@ export class DemoMode {
       return;
     }
     // keep the keyboard throttle near the autopilot's so a keyboard take-over is smooth
-    if (input.source === 'keyboard') input.setKeyboardThrottle(this.throttle);
+    if (input.source === 'keyboard') input.setKeyboardThrottle(this.h.throttleToStick(this.throttle));
     if (quad.crashed) {
       if (this.crashedAt < 0) this.crashedAt = performance.now();
       else if (performance.now() - this.crashedAt > 1500) this.start();
