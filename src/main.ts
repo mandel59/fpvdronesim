@@ -459,6 +459,7 @@ function frame(now: number): void {
     altitude: quad.pos.y,
     voltage: b.voltage,
     cells: b.cells,
+    cellFiltered: b.vFiltered / b.cells,
     mAh: b.usedAh * 1000,
     current: b.current,
     batteryEnabled: quad.batteryEnabled,

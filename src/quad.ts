@@ -12,6 +12,14 @@ export const G = 9.81;
 const THRUST_LIN = 0.25;
 /** Voltage at which the max thrust (TWR) is specified. */
 const V_NOMINAL = 15.2;
+/** Current of one motor at full throttle on a nominal-voltage pack (A). */
+const MOTOR_FULL_AMPS = 25;
+
+/** International Standard Atmosphere density relative to sea level (troposphere). */
+export function airDensityRatio(altitude: number): number {
+  const h = Math.max(-500, Math.min(11000, altitude));
+  return Math.pow(1 - 2.25577e-5 * h, 4.2559);
+}
 /**
  * Thrust of a reversed (turtle mode) prop relative to forward. Kept low enough that the two
  * reversed motors (~0.7 of the weight at TWR 7) lift one side but cannot fly the quad away.
@@ -28,10 +36,41 @@ export function invThrustCurve(t: number): number {
   return (-b + Math.sqrt(b * b + 4 * a * tc)) / (2 * a);
 }
 
-/** 4S LiPo with simple open-circuit-voltage curve and internal resistance sag. */
+/**
+ * LiPo cell open-circuit voltage against state of charge: a long plateau around 3.7-3.9 V and a
+ * steep knee below ~10 %. Past 0 % (more drawn than the rated capacity) the voltage collapses.
+ */
+const OCV_TABLE: [soc: number, volts: number][] = [
+  [0, 3.0],
+  [0.03, 3.3],
+  [0.06, 3.45],
+  [0.1, 3.6],
+  [0.2, 3.7],
+  [0.4, 3.78],
+  [0.6, 3.86],
+  [0.8, 3.98],
+  [0.9, 4.07],
+  [1, 4.2],
+];
+
+export function lipoCellOcv(soc: number): number {
+  if (soc <= 0) return Math.max(1, 3.0 + soc * 20); // overdrawn: ~0.2 V per 1 % past empty
+  if (soc >= 1) return 4.2;
+  for (let i = 1; i < OCV_TABLE.length; i++) {
+    const [s1, v1] = OCV_TABLE[i];
+    if (soc <= s1) {
+      const [s0, v0] = OCV_TABLE[i - 1];
+      return v0 + ((soc - s0) / (s1 - s0)) * (v1 - v0);
+    }
+  }
+  return 4.2;
+}
+
+/** 4S LiPo: OCV curve, internal resistance sag that grows as the pack empties. */
 export class Battery {
   cells = 4;
   capacityAh = 1.5;
+  /** pack internal resistance when charged (ohm) */
   resistance = 0.02;
   usedAh = 0;
   current = 0;
@@ -44,19 +83,25 @@ export class Battery {
     this.vFiltered = this.voltage;
   }
 
+  /** State of charge; negative once more than the rated capacity has been drawn. */
   get soc(): number {
-    return Math.max(0, 1 - this.usedAh / this.capacityAh);
+    return 1 - this.usedAh / this.capacityAh;
   }
 
   cellOcv(): number {
-    const s = this.soc;
-    return 3.3 + 0.9 * s - 0.25 * Math.exp(-s * 15);
+    return lipoCellOcv(this.soc);
+  }
+
+  /** Internal resistance rises steeply near empty (and keeps rising when overdrawn). */
+  get packResistance(): number {
+    const low = Math.max(0, 0.2 - this.soc) / 0.2;
+    return this.resistance * (1 + 2 * low * low);
   }
 
   update(dt: number, current: number): void {
     this.current = current;
     this.usedAh += (current * dt) / 3600;
-    this.voltage = Math.max(0, this.cells * this.cellOcv() - current * this.resistance);
+    this.voltage = Math.max(0, this.cells * this.cellOcv() - current * this.packResistance);
     // the FC's low-pass filtered voltage reading (used by sag compensation)
     this.vFiltered += (this.voltage - this.vFiltered) * (1 - Math.exp(-dt / 0.3));
   }
@@ -76,6 +121,8 @@ export interface QuadConfig {
   turbulence: number;
   /** Betaflight vbat_sag_compensation, 0..1 */
   vbatSagComp: number;
+  /** take-off site elevation (m) */
+  elevation: number;
 }
 
 interface Motor {
@@ -139,6 +186,10 @@ export class Quad {
   batteryEnabled = true;
   turbulence = 0.5;
   vbatSagComp = 0;
+  /** take-off site elevation above sea level (m); air density follows elevation + height */
+  elevation = 0;
+  /** air density relative to sea level, updated every step */
+  airDensity = 1;
   /**
    * Turtle mode (Betaflight "flip over after crash"): while disarmed, the stick direction in the body
    * frame (x = right, z = back). Motors on the far side spin in reverse, lifting that side so the quad
@@ -209,6 +260,7 @@ export class Quad {
     if (cfg.battery !== undefined) this.batteryEnabled = cfg.battery;
     if (cfg.turbulence !== undefined) this.turbulence = cfg.turbulence;
     if (cfg.vbatSagComp !== undefined) this.vbatSagComp = cfg.vbatSagComp;
+    if (cfg.elevation !== undefined) this.elevation = cfg.elevation;
   }
 
   /**
@@ -239,10 +291,11 @@ export class Quad {
     return (this.twr * this.mass * G) / 4;
   }
 
+  /** Max thrust factor from battery voltage (thrust ~ V^2 at full throttle) and air density. */
   get thrustScale(): number {
-    if (!this.batteryEnabled) return 1;
+    if (!this.batteryEnabled) return this.airDensity;
     const v = this.battery.voltage / V_NOMINAL;
-    return v * v;
+    return v * v * this.airDensity;
   }
 
   reset(pos: Vector3, yaw: number): void {
@@ -278,6 +331,7 @@ export class Quad {
   step(dt: number, throttle: number, rateSp: Vector3, world: CollisionWorld | null): void {
     const I = this.inertia;
     const active = this.armed && !this.crashed;
+    this.airDensity = airDensityRatio(this.elevation + this.pos.y);
     const tMax = this.maxMotorThrust * this.thrustScale;
     _qInv.copy(this.q).invert();
 
@@ -346,6 +400,10 @@ export class Quad {
     _vb.copy(this.vel).applyQuaternion(_qInv);
     _fb.set(0, 0, 0);
     _tau.set(0, 0, 0);
+    // electrical load: power ~ thrust^1.3 (prop + motor efficiency, between ideal 1.5 and real low-load
+    // losses), current = power / voltage. 25 A per motor at full throttle on a nominal-voltage pack,
+    // so the current falls with the voltage instead of staying at 100 A on an empty pack.
+    const vBatt = this.batteryEnabled ? Math.max(1, this.battery.voltage) : V_NOMINAL;
     let current = 0.5;
     for (let i = 0; i < 4; i++) {
       const m = this.motors[i];
@@ -359,12 +417,12 @@ export class Quad {
       _tau.x += -m.z * t;
       _tau.z += m.x * t;
       _tau.y += m.s * this.yawCoef * t;
-      current += 25 * u * u;
+      current += MOTOR_FULL_AMPS * Math.pow((thrustCurve(u) * tMax) / this.maxMotorThrust, 1.3) * (V_NOMINAL / vBatt);
     }
     if (this.batteryEnabled) this.battery.update(dt, current);
 
     // aerodynamic drag (body frame, anisotropic)
-    const ds = this.dragScale;
+    const ds = this.dragScale * this.airDensity;
     _fb.x -= ds * (this.dragLin.x * _vb.x + this.dragQuad.x * Math.abs(_vb.x) * _vb.x);
     _fb.y -= ds * (this.dragLin.y * _vb.y + this.dragQuad.y * Math.abs(_vb.y) * _vb.y);
     _fb.z -= ds * (this.dragLin.z * _vb.z + this.dragQuad.z * Math.abs(_vb.z) * _vb.z);

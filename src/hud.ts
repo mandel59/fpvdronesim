@@ -10,6 +10,8 @@ export interface HudInfo {
   altitude: number;
   voltage: number;
   cells: number;
+  /** FC-filtered average cell voltage, used for the warnings (raw voltage dips on every punch-out) */
+  cellFiltered: number;
   mAh: number;
   current: number;
   batteryEnabled: boolean;
@@ -39,6 +41,10 @@ export interface HudInfo {
   /** horizon sidebars (static brackets left / right of centre) */
   sidebars: boolean;
 }
+
+/** Battery warning thresholds per cell (Betaflight vbat_warning_cell_voltage / vbat_min_cell_voltage). */
+const BATT_WARNING_CELL = 3.5;
+const BATT_MIN_CELL = 3.3;
 
 /** Betaflight osd_ahi_max_pitch: the horizon reaches the edge of its box at this pitch. */
 const AHI_MAX_PITCH = (20 * Math.PI) / 180;
@@ -217,12 +223,14 @@ export class Hud {
 
     // top-right: battery
     if (h.batteryEnabled) {
-      const cell = h.voltage / h.cells;
-      const low = cell < 3.5;
+      // Betaflight defaults: vbat_warning_cell_voltage 3.5 V, vbat_min_cell_voltage 3.3 V
+      const cell = h.cellFiltered;
+      const low = cell < BATT_WARNING_CELL;
       const vColor = low ? (blink ? '#f44' : '#fff') : cell < 3.7 ? '#fc6' : '#fff';
       this.text(`${h.voltage.toFixed(1)}V`, W - pad, pad, 'right', 22, vColor);
       this.text(`${h.current.toFixed(0)}A ${h.mAh.toFixed(0)}mAh`, W - pad, pad + line, 'right', 16, '#ddd');
-      if (low) this.text('LOW BATTERY', W - pad, pad + line * 2, 'right', 16, blink ? '#f44' : '#fff');
+      if (cell < BATT_MIN_CELL) this.text('LAND NOW', W / 2, H / 2 + 34 * k, 'center', 30, blink ? '#f44' : '#fff');
+      else if (low) this.text('LOW BATTERY', W - pad, pad + line * 2, 'right', 16, blink ? '#f44' : '#fff');
     } else {
       this.text('BATT ∞', W - pad, pad, 'right', 18);
     }

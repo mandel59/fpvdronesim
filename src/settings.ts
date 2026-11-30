@@ -109,6 +109,8 @@ export interface Settings {
     maxAngle: number;
     /** acro trainer angle limit (deg), Betaflight acro_trainer_angle_limit */
     trainerLimit: number;
+    /** take-off site elevation above sea level (m): air density for thrust and drag */
+    elevation: number;
     showSticks: boolean;
   };
   graphics: {
@@ -272,6 +274,7 @@ export function defaultSettings(): Settings {
       turbulence: 0.5,
       maxAngle: 55,
       trainerLimit: 20,
+      elevation: 0,
       showSticks: false,
     },
     graphics: {
