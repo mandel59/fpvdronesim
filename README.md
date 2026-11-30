@@ -11,6 +11,19 @@ npm test         # 物理・レート・ラップ計測のユニットテスト
 npm run build    # dist/ に静的ファイルを出力
 ```
 
+## デプロイ（Cloudflare Workers）
+
+Vite のビルド結果（`dist/`）を Cloudflare Workers の Static Assets として https://dronesim.ryusei.dev で配信します（設定は `wrangler.jsonc`）。
+
+```sh
+npx wrangler login     # 初回のみ：ブラウザーで Cloudflare にログイン
+npm run deploy:check   # ビルドしてアップロード内容を確認（実際にはデプロイしない）
+npm run deploy         # ビルドしてデプロイ
+```
+
+- `ryusei.dev` のゾーンが同じ Cloudflare アカウントにある必要があります。初回デプロイ時に `dronesim.ryusei.dev` の DNS レコードと証明書が自動で作られます（カスタムドメイン）
+- workers.dev やプレビュー URL では公開しません
+- キャッシュ設定は `public/_headers`（ハッシュ付きの `/assets/*` は 1 年キャッシュ）
 ## チュートリアル
 
 初回起動時に案内が表示されます（あとから T キー、ゲームパッドの十字キー↑、設定メニューの「ヘルプ」タブでも開始可能）。

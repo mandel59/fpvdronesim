@@ -1,0 +1,9 @@
+# Cloudflare static assets headers (copied into dist/ by Vite)
+
+# Vite's hashed bundles never change: cache for a year
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin

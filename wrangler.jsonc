@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Static site on Cloudflare Workers (Static Assets): no Worker script, just the Vite build output.
+  "name": "fpvdronesim",
+  "compatibility_date": "2026-11-30",
+  "assets": {
+    "directory": "./dist",
+    // single page: unknown paths fall back to index.html
+    "not_found_handling": "single-page-application"
+  },
+  // Custom Domain: Cloudflare creates the DNS record and certificate for this host.
+  // The ryusei.dev zone must be in the same Cloudflare account.
+  "routes": [{ "pattern": "dronesim.ryusei.dev", "custom_domain": true }],
+  // no workers.dev / preview URLs: serve only on the custom domain
+  "workers_dev": false,
+  "preview_urls": false
+}
