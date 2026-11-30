@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import './style.css';
 import { rateSetpoint } from './controller';
+import { MotorAudio } from './audio';
 import { createDroneModel } from './droneModel';
 import { fmtTime, Hud } from './hud';
 import { InputManager } from './input';
@@ -43,6 +44,8 @@ const input = new InputManager(settings);
 const race = new RaceTracker(world.gates);
 race.best = Number(localStorage.getItem(BEST_KEY)) || Infinity;
 const hud = new Hud(document.getElementById('hud') as HTMLCanvasElement);
+const audio = new MotorAudio();
+const camPos = new THREE.Vector3();
 
 // ---------------------------------------------------------------- state
 let paused = false;
@@ -113,6 +116,11 @@ input.onAction = (a) => {
       break;
     case 'pause':
       paused = !paused;
+      break;
+    case 'mute':
+      settings.audio.enabled = !settings.audio.enabled;
+      saveSettings(settings);
+      showFlash(settings.audio.enabled ? 'SOUND ON' : 'SOUND OFF');
       break;
   }
 };
@@ -198,8 +206,26 @@ function frame(now: number): void {
   highlightGates(world, race.next);
   const cam = updateCameras(dt);
   cam.updateMatrixWorld();
-  updateWorld(world, quad.pos, cam.getWorldPosition(tmp));
+  cam.getWorldPosition(camPos);
+  updateWorld(world, quad.pos, camPos);
   renderer.render(scene, cam);
+
+  // sound
+  const fpv = settings.sim.view === 'fpv';
+  const dist = fpv ? 0 : camPos.distanceTo(quad.pos);
+  const radial = dist > 0.01 ? tmp.subVectors(quad.pos, camPos).dot(quad.vel) / dist : 0;
+  audio.update({
+    motors: quad.motor,
+    speed: quad.vel.length(),
+    distance: dist,
+    radialVelocity: fpv ? 0 : radial,
+    volume: settings.audio.enabled ? settings.audio.volume : 0,
+    active: running,
+  });
+  if (quad.lastImpact > 0) {
+    if (settings.audio.enabled) audio.impact(quad.lastImpact, settings.audio.volume / (1 + dist / 6));
+    quad.lastImpact = 0;
+  }
 
   const b = quad.battery;
   hud.draw({
@@ -229,10 +255,11 @@ function frame(now: number): void {
     flashAge: (performance.now() - flashAt) / 1000,
     inputSource: input.source === 'gamepad' ? 'PAD' : 'KEY',
     fps,
+    soundHint: settings.audio.enabled && !audio.started,
   });
 }
 
 applySettings();
 resetDrone();
-if (import.meta.env.DEV) Object.assign(window, { __sim: { quad, settings, race, fpvCam, world, scene, model } });
+if (import.meta.env.DEV) Object.assign(window, { __sim: { quad, settings, race, fpvCam, world, scene, model, audio } });
 requestAnimationFrame(frame);

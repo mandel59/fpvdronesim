@@ -413,6 +413,9 @@ export class SettingsUI {
       el('h3', { textContent: 'グラフィック' }),
       this.checkbox('影', () => gr.shadows, (v) => (gr.shadows = v)),
       this.slider('解像度スケール', 0.5, 2, 0.25, () => gr.pixelRatio, (v) => (gr.pixelRatio = v), (v) => `×${v}`),
+      el('h3', { textContent: 'サウンド' }),
+      this.checkbox('モーター音', () => this.s.audio.enabled, (v) => (this.s.audio.enabled = v)),
+      this.slider('音量', 0, 1, 0.05, () => this.s.audio.volume, (v) => (this.s.audio.volume = v), (v) => `${Math.round(v * 100)}%`),
     ]);
   }
 
@@ -427,6 +430,7 @@ export class SettingsUI {
       ['M', 'フライトモード切替 (アクロ / アングル)'],
       ['C', '視点切替 (FPV / 追従 / 目視)'],
       ['P', '一時停止'],
+      ['N', 'モーター音 オン / オフ'],
       ['Esc / Tab', '設定メニュー'],
     ];
     const t = el('table', { className: 'help' });

@@ -45,6 +45,10 @@ export interface Settings {
     shadows: boolean;
     pixelRatio: number;
   };
+  audio: {
+    enabled: boolean;
+    volume: number;
+  };
 }
 
 export const INPUT_PRESETS: Record<string, { label: string; map: Record<Channel, AxisMap> }> = {
@@ -105,6 +109,10 @@ export function defaultSettings(): Settings {
     graphics: {
       shadows: true,
       pixelRatio: Math.min(2, globalThis.devicePixelRatio ?? 1),
+    },
+    audio: {
+      enabled: true,
+      volume: 0.5,
     },
   };
 }

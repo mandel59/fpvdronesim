@@ -25,6 +25,7 @@ export interface HudInfo {
   flashAge: number;
   inputSource: string;
   fps: number;
+  soundHint: boolean;
 }
 
 function fmtTime(t: number): string {
@@ -131,6 +132,7 @@ export class Hud {
     } else if (h.needThrottleDown) {
       this.text('スロットルを下げるとアーム', W / 2, H / 2 - 50 * k, 'center', 22, blink ? '#fc6' : '#fff');
     }
+    if (h.soundHint) this.text('クリックまたはキー入力でサウンド開始', W / 2, H - pad - line * 2, 'center', 14, '#ccc');
     if (h.paused) this.text('PAUSED', W / 2, H / 2 + 60 * k, 'center', 32, '#9ef');
     if (h.flash && h.flashAge < 2.5) {
       const a = Math.max(0, 1 - h.flashAge / 2.5);

@@ -1,7 +1,7 @@
 import type { Sticks } from './controller';
 import { CHANNELS, type Channel, type Settings } from './settings';
 
-export type Action = 'reset' | 'mode' | 'view' | 'menu' | 'pause';
+export type Action = 'reset' | 'mode' | 'view' | 'menu' | 'pause' | 'mute';
 
 const KEY_ACTIONS: Record<string, Action> = {
   KeyR: 'reset',
@@ -10,6 +10,7 @@ const KEY_ACTIONS: Record<string, Action> = {
   Escape: 'menu',
   Tab: 'menu',
   KeyP: 'pause',
+  KeyN: 'mute',
 };
 
 const FLIGHT_KEYS = new Set(['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']);
