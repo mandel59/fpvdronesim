@@ -353,6 +353,15 @@ export function migrateThrottle(s: Settings, parsed: unknown): void {
   }
 }
 
+/** OFF (and anything unknown) was the same as no limit: SCALE at 100 %. */
+export function migrateThrottleLimit(s: Settings): void {
+  const t: string = s.fc.throttleLimitType;
+  if (t !== 'scale' && t !== 'clip') {
+    s.fc.throttleLimitType = 'scale';
+    s.fc.throttleLimitPercent = 1;
+  }
+}
+
 export function loadSettings(): Settings {
   const s = defaultSettings();
   try {
@@ -362,6 +371,7 @@ export function loadSettings(): Settings {
       mergeInto(s as unknown as Record<string, unknown>, parsed);
       migrateThrottle(s, parsed);
       if (!['off', 'normal', 'strong'].includes(s.video.stabilizer)) s.video.stabilizer = 'off';
+      migrateThrottleLimit(s);
       // profiles are a dynamic map: merge each one onto a full default profile
       const profiles = parsed?.input?.profiles;
       if (profiles && typeof profiles === 'object') {

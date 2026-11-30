@@ -758,7 +758,6 @@ export class SettingsUI {
       this.select<ThrottleLimitType>(
         'throttle_limit_type',
         [
-          ['off', 'OFF'],
           ['scale', 'SCALE（全体を縮める）'],
           ['clip', 'CLIP（上限で頭打ち）'],
         ],

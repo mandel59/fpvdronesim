@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { defaultFc, fcThrottle, fcThrottleInverse, sagMotorRange, thrCurve, thrMidForMixer, throttleLimit } from '../src/fc';
 import { stickForMixer, throttlePath } from '../src/throttlePath';
 import { Quad } from '../src/quad';
-import { defaultSettings, migrateThrottle } from '../src/settings';
+import { defaultSettings, migrateThrottle, migrateThrottleLimit } from '../src/settings';
 import { defaultTx, evalCurve, isMonotone, linearCurve, sanitizeTx, txExpo, txThrottle } from '../src/transmitter';
 
 describe('transmitter (EdgeTX-like)', () => {
@@ -57,7 +57,7 @@ describe('flight controller (Betaflight-like)', () => {
 
   it('throttle limit scale / clip', () => {
     const fc = { ...defaultFc(), throttleLimitPercent: 0.8 };
-    expect(throttleLimit(1, { ...fc, throttleLimitType: 'off' })).toBe(1);
+    expect(throttleLimit(1, { ...fc, throttleLimitPercent: 1 })).toBe(1); // default: SCALE 100 % = no limit
     expect(throttleLimit(0.5, { ...fc, throttleLimitType: 'scale' })).toBeCloseTo(0.4, 9);
     expect(throttleLimit(0.5, { ...fc, throttleLimitType: 'clip' })).toBe(0.5);
     expect(throttleLimit(0.9, { ...fc, throttleLimitType: 'clip' })).toBe(0.8);
@@ -123,7 +123,7 @@ describe('composite throttle path', () => {
 
   it('thrMidForMixer puts thr_mid at the hover mixer throttle for every limit type', () => {
     const base = { ...defaultFc(), thrExpo: 0.5, throttleLimitPercent: 0.8 };
-    for (const throttleLimitType of ['off', 'scale', 'clip'] as const) {
+    for (const throttleLimitType of ['scale', 'clip'] as const) {
       const fc = { ...base, throttleLimitType };
       const mid = thrMidForMixer(0.26, fc)!;
       expect(fcThrottle(mid, { ...fc, thrMid: mid })).toBeCloseTo(0.26, 9);
@@ -146,6 +146,12 @@ describe('settings migration', () => {
     expect(s.fc).toMatchObject({ thrMid: 0.27, thrExpo: 0.4, throttleLimitType: 'scale', throttleLimitPercent: 0.8 });
     const t = defaultSettings();
     migrateThrottle(t, { throttle: { mid: 0.3, expo: 0, limit: 1 } });
-    expect(t.fc.throttleLimitType).toBe('off');
+    expect(t.fc).toMatchObject({ throttleLimitType: 'scale', throttleLimitPercent: 1 });
+    // a saved OFF becomes SCALE 100 % (same behaviour), whatever percent was stored with it
+    const u = defaultSettings();
+    (u.fc as { throttleLimitType: string }).throttleLimitType = 'off';
+    u.fc.throttleLimitPercent = 0.6;
+    migrateThrottleLimit(u);
+    expect(u.fc).toMatchObject({ throttleLimitType: 'scale', throttleLimitPercent: 1 });
   });
 });

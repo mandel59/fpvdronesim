@@ -4,7 +4,8 @@
  * vbat_sag_compensation is applied inside the mixer (Quad.step) since it scales the motor range.
  */
 
-export type ThrottleLimitType = 'off' | 'scale' | 'clip';
+/** Betaflight also has OFF, which behaves exactly like either type at 100 %, so it is left out. */
+export type ThrottleLimitType = 'scale' | 'clip';
 
 export interface FcSettings {
   /** thr_mid, 0..1 (Betaflight 0..100) */
@@ -19,7 +20,7 @@ export interface FcSettings {
 }
 
 export function defaultFc(): FcSettings {
-  return { thrMid: 0.5, thrExpo: 0, throttleLimitType: 'off', throttleLimitPercent: 1, vbatSagComp: 0 };
+  return { thrMid: 0.5, thrExpo: 0, throttleLimitType: 'scale', throttleLimitPercent: 1, vbatSagComp: 0 };
 }
 
 /**
@@ -36,14 +37,7 @@ export function thrCurve(rc: number, fc: FcSettings): number {
 
 /** throttle_limit_type / throttle_limit_percent. */
 export function throttleLimit(t: number, fc: FcSettings): number {
-  switch (fc.throttleLimitType) {
-    case 'scale':
-      return t * fc.throttleLimitPercent;
-    case 'clip':
-      return Math.min(t, fc.throttleLimitPercent);
-    default:
-      return t;
-  }
+  return fc.throttleLimitType === 'clip' ? Math.min(t, fc.throttleLimitPercent) : t * fc.throttleLimitPercent;
 }
 
 /** rc throttle (0..1, after the transmitter) -> mixer throttle (0..1). */
