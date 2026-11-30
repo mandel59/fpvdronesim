@@ -25,6 +25,19 @@ export function airDensityRatio(altitude: number): number {
  * reversed motors (~0.7 of the weight at TWR 7) lift one side but cannot fly the quad away.
  */
 const TURTLE_EFFICIENCY = 0.2;
+/** Grass drag on an arm / motor bell fully in the grass: N per m/s, and its cap (N). */
+const GRASS_DRAG = 0.3;
+const GRASS_DRAG_MAX = 1.5;
+/** Prop strike: force at full motor speed (N), the motor output below which props are too slow to
+ * matter (idle is 0.05), and how fast a striking prop is braked (motor output per second at full bite). */
+const PROP_STRIKE_FORCE = 6;
+const PROP_STRIKE_MIN = 0.04;
+const PROP_STRIKE_BRAKE = 8;
+/** 5-inch props: disc radius and height above the motor's contact point (m). */
+const PROP_RADIUS = 0.0635;
+const PROP_HEIGHT = 0.015;
+/** Grass the props catch above the ground (m). */
+const GRASS_HEIGHT = 0.012;
 
 export function thrustCurve(u: number): number {
   return THRUST_LIN * u + (1 - THRUST_LIN) * u * u;
@@ -446,7 +459,7 @@ export class Quad {
 
     // ---------------- contacts
     this.grounded = false;
-    if (world) this.solveContacts(world, _fw, _tau);
+    if (world) this.solveContacts(world, _fw, _tau, dt);
 
     // ---------------- integrate (semi-implicit Euler)
     this.vel.addScaledVector(_fw, dt / this.mass);
@@ -464,9 +477,10 @@ export class Quad {
     }
   }
 
-  private solveContacts(world: CollisionWorld, fw: Vector3, tau: Vector3): void {
+  private solveContacts(world: CollisionWorld, fw: Vector3, tau: Vector3, dt: number): void {
     const I = this.inertia;
-    for (const c of this.contacts) {
+    for (let ci = 0; ci < this.contacts.length; ci++) {
+      const c = this.contacts[ci];
       _rw.copy(c.o).applyQuaternion(this.q);
       _pc.addVectors(this.pos, _rw);
       const depth = world.query(_pc, c.r, _n);
@@ -527,6 +541,77 @@ export class Quad {
 
       // positional correction against deep penetration (tunnelling)
       if (depth > c.r * 0.5) this.pos.addScaledVector(_n, depth - c.r * 0.5);
+    }
+    this.grassDrag(fw, tau);
+    this.propStrikes(world, fw, tau, dt);
+  }
+
+  /**
+   * Arms and motor bells dragging through the grass (GRASS_HEIGHT tall), in proportion to how deep
+   * they are in it. Unlike Coulomb friction this does not need weight on the ground, so a quad
+   * skimming with its thrust carrying it still slows down; acting below the CG it also trips it.
+   */
+  private grassDrag(fw: Vector3, tau: Vector3): void {
+    for (const c of this.contacts) {
+      _rw.copy(c.o).applyQuaternion(this.q);
+      _pc.addVectors(this.pos, _rw);
+      const immersion = (GRASS_HEIGHT - (_pc.y - c.r)) / GRASS_HEIGHT;
+      if (immersion <= 0) continue;
+      _ww.copy(this.w).applyQuaternion(this.q);
+      _vp.crossVectors(_ww, _rw).add(this.vel);
+      _vp.y = 0;
+      const v = _vp.length();
+      if (v < 1e-6) continue;
+      const drag = Math.min(GRASS_DRAG_MAX, GRASS_DRAG * v) * Math.min(1, immersion);
+      _tmp.copy(_vp).multiplyScalar(-drag / v);
+      fw.add(_tmp);
+      _tmp.applyQuaternion(_qInv);
+      tau.add(_tmp2.crossVectors(c.o, _tmp));
+    }
+  }
+
+  /**
+   * Prop strike. Each prop is a disc (PROP_RADIUS) PROP_HEIGHT above its motor; its lowest point is
+   * tested against the world, with GRASS_HEIGHT of grass on the ground. Resting level the discs are
+   * well clear; they reach the ground when the quad is tilted (e.g. the front props when flying
+   * forward low). A spinning prop that bites brakes hard against the motion of that point, kicks
+   * along the blade direction and loses speed itself, so the quad trips, flips or cartwheels.
+   */
+  private propStrikes(world: CollisionWorld, fw: Vector3, tau: Vector3, dt: number): void {
+    _bodyUp.set(0, 1, 0).applyQuaternion(this.q);
+    for (let i = 0; i < 4; i++) {
+      const spin = this.motor[i];
+      if (spin < PROP_STRIKE_MIN) continue;
+      const m = this.motors[i];
+      // disc centre (world offset from the CG) and its lowest rim point
+      _rw.set(m.x, PROP_HEIGHT, m.z).applyQuaternion(this.q);
+      _tmp2.set(0, -1, 0).addScaledVector(_bodyUp, _bodyUp.y); // world down projected onto the disc plane
+      if (_tmp2.lengthSq() < 1e-8) continue; // disc horizontal (upside down level): rim all at one height
+      _rw.addScaledVector(_tmp2.normalize(), PROP_RADIUS);
+      _pc.addVectors(this.pos, _rw);
+      const depth = world.query(_pc, GRASS_HEIGHT, _n);
+      if (depth <= 0) continue;
+      const bite = Math.min(1, depth / 0.004);
+      const f = PROP_STRIKE_FORCE * spin * bite;
+      // velocity of the rim point, tangential to the surface
+      _ww.copy(this.w).applyQuaternion(this.q);
+      _vp.crossVectors(_ww, _rw).add(this.vel);
+      _vt.copy(_vp).addScaledVector(_n, -_vp.dot(_n));
+      const vtl = _vt.length();
+      _tmp.set(0, 0, 0);
+      if (vtl > 1e-6) _tmp.addScaledVector(_vt, -Math.min(f, PROP_STRIKE_FORCE * vtl) / vtl);
+      // blade velocity at the rim point (spin about the body axis, sense m.s), along the surface
+      _vb.crossVectors(_bodyUp, _tmp2).multiplyScalar(m.s);
+      _vb.addScaledVector(_n, -_vb.dot(_n));
+      if (_vb.lengthSq() > 1e-8) _tmp.addScaledVector(_vb.normalize(), f * 0.4);
+      // the blade also bats the quad away from the surface a little
+      _tmp.addScaledVector(_n, f * 0.3);
+      fw.add(_tmp);
+      _tmp.applyQuaternion(_qInv);
+      _nb.copy(_rw).applyQuaternion(_qInv);
+      tau.add(_tmp2.crossVectors(_nb, _tmp));
+      this.motor[i] = Math.max(0, spin - PROP_STRIKE_BRAKE * bite * dt);
+      this.lastImpact = Math.max(this.lastImpact, 1.5 * bite); // audible tick / rumble
     }
   }
 }
