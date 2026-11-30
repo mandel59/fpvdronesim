@@ -388,7 +388,7 @@ function demoSticks(): typeof _demoSticks {
 
 function demoBanner(): string {
   const pad = input.source === 'gamepad' ? input.getGamepad() : null;
-  const head = `自動操縦デモ（巡航 ${Math.round(demo.cruiseSpeed * 3.6)} km/h・カメラ角度 ${settings.quad.cameraTilt}° に合わせた速度）`;
+  const head = '自動操縦デモ';
   if (!pad) return `${head} — 矢印 / W・S / A・D キーで操縦を引き継ぎ ・ G で終了 ・ C で視点切替`;
   const p = input.profileFor(pad);
   const name = (i: number) => (i < 0 ? '' : (pad.mapping === 'standard' && STD_BUTTON_NAMES[i]) || `ボタン${i}`);
