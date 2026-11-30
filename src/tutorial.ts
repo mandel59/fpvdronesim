@@ -26,6 +26,8 @@ interface Names {
   next: string;
   reset: string;
   mode: string;
+  tutorial: string;
+  cancel: string;
 }
 
 function names(input: InputManager): Names {
@@ -42,6 +44,8 @@ function names(input: InputManager): Names {
       next: 'Enter',
       reset: 'R',
       mode: 'M',
+      tutorial: 'T',
+      cancel: 'Esc',
     };
   }
   const p = input.profileFor(pad);
@@ -53,6 +57,8 @@ function names(input: InputManager): Names {
     next: `${btn(p.buttons.reset, 'Enter')}${p.buttons.reset >= 0 ? ' / Enter' : ''}`,
     reset: btn(p.buttons.reset, 'R キー'),
     mode: btn(p.buttons.mode, 'M キー'),
+    tutorial: btn(p.buttons.tutorial, 'T キー'),
+    cancel: p.buttons.mode >= 0 ? `${btn(p.buttons.mode, '')} / Esc` : 'Esc',
   };
   if (p.throttleMode === 'trigger') {
     return { device: 'ゲームパッド', thrUp: 'RT（右トリガー）を押し込む', thrHold: 'RT の押し込み量を細かく調整する', thrDown: 'RT をゆっくり離す', ...common };
@@ -221,7 +227,8 @@ const STEPS: Step[] = [
     text: (n) =>
       `おつかれさまでした！ これで基本操作はすべてです。\n\n` +
       `● ${n.reset}：リセット　● ${n.mode}：アングル / アクロ切替\n` +
-      `● C：視点切替（FPV / 追従 / 目視）　● Esc：設定メニュー\n\n` +
+      `● C：視点切替（FPV / 追従 / 目視）　● Esc：設定メニュー\n` +
+      `● ${n.tutorial}：このチュートリアルをもう一度\n\n` +
       `次は番号順に 10 個のゲートを回るレースに挑戦してみましょう。慣れないうちはアングルモード、慣れたらアクロでタイムを縮めましょう。`,
   },
 ];
@@ -279,8 +286,8 @@ export class Tutorial {
     this.welcome.innerHTML = `
       <div class="panel">
         <h1>FPV Drone Sim へようこそ</h1>
-        <p class="hint">はじめての方は、チュートリアルで基本操作を練習しましょう。<br>あとから設定メニューの「ヘルプ」タブや T キーでいつでも始められます。</p>
-        <div class="footer"><button class="w-skip">スキップ (Esc)</button><button class="w-start primary">チュートリアルを始める (Enter)</button></div>
+        <p class="hint">はじめての方は、チュートリアルで基本操作を練習しましょう。<br><span class="w-later"></span></p>
+        <div class="footer"><button class="w-skip"></button><button class="w-start primary"></button></div>
       </div>`;
     document.body.append(this.welcome);
     (this.welcome.querySelector('.w-start') as HTMLElement).addEventListener('click', () => this.start());
@@ -292,6 +299,21 @@ export class Tutorial {
     if (localStorage.getItem(OFFERED_KEY)) return;
     this.offering = true;
     this.welcome.classList.remove('hidden');
+    this.renderWelcome();
+  }
+
+  private welcomeKey = '';
+
+  /** Updates the welcome dialog's button labels for the current input device. */
+  private renderWelcome(): void {
+    const n = names(this.h.input);
+    const key = `${n.next}|${n.cancel}|${n.tutorial}`;
+    if (key === this.welcomeKey) return;
+    this.welcomeKey = key;
+    const q = (s: string) => this.welcome.querySelector(s) as HTMLElement;
+    q('.w-start').textContent = `チュートリアルを始める (${n.next})`;
+    q('.w-skip').textContent = `スキップ (${n.cancel})`;
+    q('.w-later').textContent = `あとからでも ${n.tutorial} や設定メニューの「ヘルプ」タブでいつでも始められます。`;
   }
 
   private dismissOffer(): void {
@@ -366,8 +388,8 @@ export class Tutorial {
   /** Returns true when the tutorial consumed the action. */
   handleAction(a: Action): boolean {
     if (this.offering) {
-      if (a === 'next' || a === 'reset') this.start();
-      else if (a === 'menu') this.dismissOffer();
+      if (a === 'next' || a === 'reset' || a === 'tutorial') this.start();
+      else if (a === 'menu' || a === 'mode') this.dismissOffer();
       return true;
     }
     if (!this.active) return false;
@@ -400,6 +422,7 @@ export class Tutorial {
 
   /** Call every frame while the simulation runs. */
   update(dt: number, running: boolean): void {
+    if (this.offering) this.renderWelcome();
     if (!this.active) return;
     const n = names(this.h.input);
     if (n.device !== this.lastSource) this.render();

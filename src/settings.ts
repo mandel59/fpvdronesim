@@ -13,8 +13,8 @@ export const CHANNELS: Channel[] = ['throttle', 'yaw', 'pitch', 'roll'];
  */
 export type ThrottleMode = 'absolute' | 'spring' | 'trigger';
 
-export type ButtonAction = 'reset' | 'mode' | 'view' | 'menu' | 'pause' | 'mute';
-export const BUTTON_ACTIONS: ButtonAction[] = ['reset', 'mode', 'view', 'menu', 'pause', 'mute'];
+export type ButtonAction = 'reset' | 'mode' | 'view' | 'menu' | 'pause' | 'mute' | 'tutorial';
+export const BUTTON_ACTIONS: ButtonAction[] = ['reset', 'mode', 'view', 'menu', 'pause', 'mute', 'tutorial'];
 
 /** Button names in the W3C standard gamepad mapping (Xbox layout). */
 export const STD_BUTTON_NAMES: Record<number, string> = {
@@ -96,7 +96,7 @@ export interface InputPreset {
   profile: () => InputProfile;
 }
 
-const NO_BUTTONS: Record<ButtonAction, number> = { reset: -1, mode: -1, view: -1, menu: -1, pause: -1, mute: -1 };
+const NO_BUTTONS: Record<ButtonAction, number> = { reset: -1, mode: -1, view: -1, menu: -1, pause: -1, mute: -1, tutorial: -1 };
 
 export const INPUT_PRESETS: Record<string, InputPreset> = {
   gamepad: {
@@ -113,8 +113,8 @@ export const INPUT_PRESETS: Record<string, InputPreset> = {
       calibMin: [],
       calibMax: [],
       deadband: 0.08,
-      // W3C "standard" mapping: A, B, Y, Start, Back
-      buttons: { reset: 0, mode: 1, view: 3, menu: 9, pause: 8, mute: -1 },
+      // W3C "standard" mapping: A, B, Y, Start, Back, X
+      buttons: { reset: 0, mode: 1, view: 3, menu: 9, pause: 8, mute: -1, tutorial: 2 },
       rumble: true,
     }),
   },
@@ -225,7 +225,8 @@ export function loadSettings(): Settings {
       const profiles = parsed?.input?.profiles;
       if (profiles && typeof profiles === 'object') {
         for (const [id, p] of Object.entries(profiles)) {
-          const base = INPUT_PRESETS.transmitter.profile();
+          // Chrome/Edge ids of standard-mapping pads contain "STANDARD GAMEPAD"; use matching defaults so new fields get sensible values
+          const base = /STANDARD GAMEPAD/i.test(id) ? INPUT_PRESETS.gamepad.profile() : INPUT_PRESETS.transmitter.profile();
           mergeInto(base as unknown as Record<string, unknown>, p);
           s.input.profiles[id] = base;
         }

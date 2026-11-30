@@ -21,6 +21,7 @@ const ACTION_LABEL: Record<ButtonAction, string> = {
   menu: '設定メニュー',
   pause: '一時停止',
   mute: 'サウンド オン/オフ',
+  tutorial: 'チュートリアル 開始/終了',
 };
 
 const CH_LABEL: Record<Channel, string> = { throttle: 'スロットル', yaw: 'ヨー', pitch: 'ピッチ', roll: 'ロール' };
@@ -548,7 +549,7 @@ export class SettingsUI {
       el('p', {
         className: 'hint',
         textContent:
-          'ゲームパッド（標準配置）: 左スティック = スロットル（上に倒した量）/ヨー、右スティック = ピッチ/ロール。A リセット、B モード切替、Y 視点、Start 設定、Back 一時停止。スロットル方式は「操作」タブでトリガー（RT）や全範囲にも変更できます。' +
+          'ゲームパッド（標準配置）: 左スティック = スロットル（上に倒した量）/ヨー、右スティック = ピッチ/ロール。A リセット、B モード切替、X チュートリアル、Y 視点、Start 設定、Back 一時停止。スロットル方式は「操作」タブでトリガー（RT）や全範囲にも変更できます。' +
           'RC 送信機は USB ジョイスティックモード (EdgeTX: USB → Joystick) で接続し、「検出」で各スティックを割り当ててください。リセットからスロットルを下げるとアームされます。番号付きゲートを順番に通過し、緑に光るのが次のゲートです。',
       }),
     ]);

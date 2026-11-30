@@ -7,7 +7,7 @@ import { fmtTime, Hud } from './hud';
 import { InputManager } from './input';
 import { Quad } from './quad';
 import { RaceTracker } from './race';
-import { loadSettings, saveSettings, type ViewMode } from './settings';
+import { loadSettings, saveSettings, STD_BUTTON_NAMES, type ButtonAction, type ViewMode } from './settings';
 import { Tutorial } from './tutorial';
 import { SettingsUI } from './ui';
 import { buildWorld, highlightGates, updateWorld } from './world';
@@ -192,6 +192,28 @@ function updateCameras(dt: number): THREE.Camera {
   return extCam;
 }
 
+const hintEl = document.getElementById('hint')!;
+const KEYBOARD_HINT = hintEl.textContent ?? '';
+const HINT_ACTIONS: [ButtonAction, string][] = [
+  ['tutorial', 'チュートリアル'],
+  ['menu', '設定'],
+  ['reset', 'リセット'],
+  ['mode', 'モード'],
+  ['view', '視点'],
+];
+/** Bottom hint line: keyboard keys, or the assigned buttons of the active controller. */
+function updateHint(): void {
+  const pad = input.source === 'gamepad' ? input.getGamepad() : null;
+  let text = KEYBOARD_HINT;
+  if (pad) {
+    const p = input.profileFor(pad);
+    const name = (i: number) => (pad.mapping === 'standard' && STD_BUTTON_NAMES[i]) || `ボタン${i}`;
+    const parts = HINT_ACTIONS.filter(([a]) => p.buttons[a] >= 0).map(([a, label]) => `${name(p.buttons[a])}: ${label}`);
+    text = parts.length ? parts.join(' / ') : 'ボタン未割り当て — Esc の設定メニューで割り当てできます';
+  }
+  if (hintEl.textContent !== text) hintEl.textContent = text;
+}
+
 let last = performance.now();
 function frame(now: number): void {
   requestAnimationFrame(frame);
@@ -202,6 +224,7 @@ function frame(now: number): void {
 
   input.update(dt);
   ui.update();
+  updateHint();
 
   // arming: lower throttle to arm after reset
   const needThrottleDown = !quad.armed && !quad.crashed && input.sticks.throttle >= 0.05;
