@@ -1,0 +1,238 @@
+import * as THREE from 'three';
+import './style.css';
+import { rateSetpoint } from './controller';
+import { createDroneModel } from './droneModel';
+import { fmtTime, Hud } from './hud';
+import { InputManager } from './input';
+import { Quad } from './quad';
+import { RaceTracker } from './race';
+import { loadSettings, saveSettings, type ViewMode } from './settings';
+import { SettingsUI } from './ui';
+import { buildWorld, highlightGates, updateWorld } from './world';
+
+const PHYSICS_DT = 1 / 1000;
+const MAX_FRAME_DT = 0.05;
+const BEST_KEY = 'fpvdronesim.bestLap';
+const VIEWS: ViewMode[] = ['fpv', 'chase', 'los'];
+
+const settings = loadSettings();
+
+// ---------------------------------------------------------------- renderer & scene
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+document.getElementById('app')!.append(renderer.domElement);
+const scene = new THREE.Scene();
+const world = buildWorld(scene, renderer);
+
+const quad = new Quad();
+const model = createDroneModel(quad.arm);
+const droneRoot = new THREE.Group();
+droneRoot.add(model.group);
+scene.add(droneRoot);
+
+const fpvMount = new THREE.Object3D();
+fpvMount.position.set(0, 0.012, -0.085);
+droneRoot.add(fpvMount);
+const fpvCam = new THREE.PerspectiveCamera(80, 1, 0.05, 4000);
+fpvMount.add(fpvCam);
+const extCam = new THREE.PerspectiveCamera(70, 1, 0.05, 4000);
+scene.add(extCam);
+
+const input = new InputManager(settings);
+const race = new RaceTracker(world.gates);
+race.best = Number(localStorage.getItem(BEST_KEY)) || Infinity;
+const hud = new Hud(document.getElementById('hud') as HTMLCanvasElement);
+
+// ---------------------------------------------------------------- state
+let paused = false;
+let simTime = 0;
+let flightTime = 0;
+let flash = '';
+let flashAt = -1e9;
+let fps = 60;
+const rateSp = new THREE.Vector3();
+const prevPos = new THREE.Vector3();
+const tmp = new THREE.Vector3();
+const chaseTarget = new THREE.Vector3();
+
+function showFlash(msg: string): void {
+  flash = msg;
+  flashAt = performance.now();
+}
+
+function resetDrone(): void {
+  quad.reset(world.start.pos, world.start.yaw);
+  race.reset();
+  flightTime = 0;
+  input.resetKeyboardThrottle();
+  extCam.position.copy(world.start.pos).add(new THREE.Vector3(0, 1, 3));
+}
+
+function applySettings(): void {
+  quad.configure({ ...settings.quad, ...settings.sim });
+  fpvCam.rotation.set(THREE.MathUtils.degToRad(settings.quad.cameraTilt), 0, 0);
+  world.sun.castShadow = settings.graphics.shadows;
+  renderer.setPixelRatio(settings.graphics.pixelRatio);
+  onResize();
+}
+
+function onResize(): void {
+  const w = window.innerWidth, h = window.innerHeight;
+  renderer.setSize(w, h);
+  const aspect = w / h;
+  const hfov = THREE.MathUtils.degToRad(settings.quad.fov);
+  fpvCam.fov = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(hfov / 2) / aspect));
+  fpvCam.aspect = aspect;
+  fpvCam.updateProjectionMatrix();
+  extCam.aspect = aspect;
+  extCam.updateProjectionMatrix();
+}
+window.addEventListener('resize', onResize);
+
+const ui = new SettingsUI(settings, input, applySettings);
+
+input.onAction = (a) => {
+  if (a === 'menu') {
+    ui.toggle();
+    return;
+  }
+  if (ui.open) return;
+  switch (a) {
+    case 'reset':
+      resetDrone();
+      break;
+    case 'mode':
+      settings.sim.mode = settings.sim.mode === 'acro' ? 'angle' : 'acro';
+      saveSettings(settings);
+      showFlash(settings.sim.mode.toUpperCase());
+      break;
+    case 'view':
+      settings.sim.view = VIEWS[(VIEWS.indexOf(settings.sim.view) + 1) % VIEWS.length];
+      saveSettings(settings);
+      break;
+    case 'pause':
+      paused = !paused;
+      break;
+  }
+};
+
+// ---------------------------------------------------------------- loop
+function stepPhysics(dt: number): void {
+  world.collision.broadphase(quad.pos, 3 + quad.vel.length() * dt * 2);
+  let acc = dt;
+  while (acc > 1e-9) {
+    const h = Math.min(PHYSICS_DT, acc);
+    rateSetpoint(input.sticks, quad, settings, rateSp);
+    prevPos.copy(quad.pos);
+    quad.step(h, input.sticks.throttle, rateSp, world.collision);
+    simTime += h;
+    acc -= h;
+    if (!quad.crashed) {
+      const ev = race.update(prevPos, quad.pos, simTime);
+      if (ev?.kind === 'start') showFlash('GO!');
+      else if (ev?.kind === 'lap') {
+        showFlash(`LAP ${fmtTime(ev.time)}${ev.best ? '  BEST!' : ''}`);
+        if (ev.best) localStorage.setItem(BEST_KEY, String(ev.time));
+      }
+    }
+  }
+}
+
+function updateCameras(dt: number): THREE.Camera {
+  const view = settings.sim.view;
+  model.group.visible = view !== 'fpv';
+  if (view === 'fpv') return fpvCam;
+  if (view === 'chase') {
+    const fwd = tmp.set(0, 0, -1).applyQuaternion(quad.q);
+    fwd.y = 0;
+    if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, -1);
+    fwd.normalize();
+    chaseTarget.copy(quad.pos).addScaledVector(fwd, -2.2).add(new THREE.Vector3(0, 0.8, 0));
+    chaseTarget.y = Math.max(chaseTarget.y, 0.3);
+    extCam.position.lerp(chaseTarget, 1 - Math.exp(-dt * 10));
+    extCam.fov = 75;
+    extCam.lookAt(quad.pos);
+  } else {
+    extCam.position.copy(world.pilot);
+    const d = world.pilot.distanceTo(quad.pos);
+    extCam.fov = THREE.MathUtils.clamp(THREE.MathUtils.radToDeg(2 * Math.atan(4 / Math.max(d, 0.1))), 15, 75);
+    extCam.lookAt(quad.pos);
+  }
+  extCam.updateProjectionMatrix();
+  return extCam;
+}
+
+let last = performance.now();
+function frame(now: number): void {
+  requestAnimationFrame(frame);
+  const rawDt = (now - last) / 1000;
+  last = now;
+  const dt = Math.min(MAX_FRAME_DT, Math.max(0, rawDt));
+  if (rawDt > 0) fps += (1 / rawDt - fps) * 0.05;
+
+  input.update(dt);
+  ui.update();
+
+  // arming: lower throttle to arm after reset
+  const needThrottleDown = !quad.armed && !quad.crashed && input.sticks.throttle >= 0.05;
+  if (!quad.armed && !quad.crashed && input.sticks.throttle < 0.05) quad.armed = true;
+
+  const running = !paused && !ui.open;
+  if (running) {
+    stepPhysics(dt);
+    if (quad.armed) flightTime += dt;
+  }
+
+  // visuals
+  droneRoot.position.copy(quad.pos);
+  droneRoot.quaternion.copy(quad.q);
+  model.props.forEach((p, i) => {
+    const dir = i === 0 || i === 3 ? 1 : -1;
+    p.rotation.y += dir * quad.motor[i] * dt * 300 * (running ? 1 : 0);
+    p.visible = quad.motor[i] < 0.15;
+    const disc = model.discs[i];
+    (disc.material as THREE.MeshBasicMaterial).opacity = Math.min(0.35, quad.motor[i] * 1.2);
+    disc.visible = quad.motor[i] > 0.05;
+  });
+  highlightGates(world, race.next);
+  const cam = updateCameras(dt);
+  cam.updateMatrixWorld();
+  updateWorld(world, quad.pos, cam.getWorldPosition(tmp));
+  renderer.render(scene, cam);
+
+  const b = quad.battery;
+  hud.draw({
+    mode: settings.sim.mode === 'acro' ? 'ACRO' : 'ANGLE',
+    view: settings.sim.view.toUpperCase(),
+    armed: quad.armed,
+    crashed: quad.crashed,
+    needThrottleDown,
+    paused,
+    throttle: input.sticks.throttle,
+    speedKmh: quad.vel.length() * 3.6,
+    altitude: quad.pos.y,
+    voltage: b.voltage,
+    cells: b.cells,
+    mAh: b.usedAh * 1000,
+    current: b.current,
+    batteryEnabled: quad.batteryEnabled,
+    flightTime,
+    lapTime: race.currentLap(simTime),
+    lastLap: race.last,
+    bestLap: race.best,
+    laps: race.laps.length,
+    nextGate: race.next,
+    gateCount: world.gates.length,
+    raceStarted: race.started,
+    flash,
+    flashAge: (performance.now() - flashAt) / 1000,
+    inputSource: input.source === 'gamepad' ? 'PAD' : 'KEY',
+    fps,
+  });
+}
+
+applySettings();
+resetDrone();
+if (import.meta.env.DEV) Object.assign(window, { __sim: { quad, settings, race, fpvCam, world, scene, model } });
+requestAnimationFrame(frame);

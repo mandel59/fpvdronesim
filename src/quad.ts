@@ -1,0 +1,411 @@
+import { Quaternion, Vector3 } from 'three';
+import type { CollisionWorld } from './collision';
+
+/*
+ * Body frame (same as three.js): +X right, +Y up (thrust axis), -Z forward.
+ * Angular velocity `w` is expressed in the body frame (rad/s).
+ */
+
+export const G = 9.81;
+/** Fraction of the thrust curve that is linear in motor output (rest is quadratic). */
+const THRUST_LIN = 0.25;
+/** Voltage at which the max thrust (TWR) is specified. */
+const V_NOMINAL = 15.2;
+
+export function thrustCurve(u: number): number {
+  return THRUST_LIN * u + (1 - THRUST_LIN) * u * u;
+}
+
+export function invThrustCurve(t: number): number {
+  const a = 1 - THRUST_LIN, b = THRUST_LIN;
+  const tc = Math.min(Math.max(t, 0), 1);
+  return (-b + Math.sqrt(b * b + 4 * a * tc)) / (2 * a);
+}
+
+/** 4S LiPo with simple open-circuit-voltage curve and internal resistance sag. */
+export class Battery {
+  cells = 4;
+  capacityAh = 1.5;
+  resistance = 0.02;
+  usedAh = 0;
+  current = 0;
+  voltage = 16.8;
+
+  reset(): void {
+    this.usedAh = 0;
+    this.current = 0;
+    this.voltage = this.cells * 4.2;
+  }
+
+  get soc(): number {
+    return Math.max(0, 1 - this.usedAh / this.capacityAh);
+  }
+
+  cellOcv(): number {
+    const s = this.soc;
+    return 3.3 + 0.9 * s - 0.25 * Math.exp(-s * 15);
+  }
+
+  update(dt: number, current: number): void {
+    this.current = current;
+    this.usedAh += (current * dt) / 3600;
+    this.voltage = Math.max(0, this.cells * this.cellOcv() - current * this.resistance);
+  }
+}
+
+export interface QuadConfig {
+  mass: number;
+  twr: number;
+  motorTau: number;
+  dragScale: number;
+  crash: boolean;
+  crashSpeed: number;
+  battery: boolean;
+  turbulence: number;
+}
+
+interface Motor {
+  x: number;
+  z: number;
+  /** yaw reaction torque direction */
+  s: number;
+}
+
+interface ContactSphere {
+  o: Vector3;
+  r: number;
+}
+
+// Scratch objects (avoid per-step allocations)
+const _qInv = new Quaternion();
+const _vb = new Vector3();
+const _fb = new Vector3();
+const _fw = new Vector3();
+const _tau = new Vector3();
+const _tmp = new Vector3();
+const _tmp2 = new Vector3();
+const _err = new Vector3();
+const _alpha = new Vector3();
+const _iw = new Vector3();
+const _n = new Vector3();
+const _nb = new Vector3();
+const _rw = new Vector3();
+const _pc = new Vector3();
+const _ww = new Vector3();
+const _vp = new Vector3();
+const _vt = new Vector3();
+const _rxn = new Vector3();
+const _dq = new Quaternion();
+const _axis = new Vector3();
+
+function gauss(): number {
+  return (Math.random() + Math.random() + Math.random() - 1.5) * 2;
+}
+
+export class Quad {
+  // ---- parameters
+  mass = 0.65;
+  arm = 0.08;
+  inertia = new Vector3(0.0028, 0.005, 0.0028);
+  twr = 7;
+  motorTau = 0.02;
+  idle = 0.05;
+  /** Prop drag torque / thrust ratio (m) */
+  yawCoef = 0.016;
+  dragLin = new Vector3(0.08, 0.1, 0.08);
+  dragQuad = new Vector3(0.018, 0.035, 0.018);
+  dragScale = 1;
+  angularDamping = 0.0004;
+  kp = new Vector3(25, 25, 25);
+  ki = new Vector3(40, 40, 40);
+  iLimit = 60;
+  crashEnabled = true;
+  crashSpeed = 9;
+  batteryEnabled = true;
+  turbulence = 0.5;
+
+  // contact model
+  contactK = 4000;
+  contactC = 30;
+  friction = 0.7;
+  frictionC = 40;
+  restitution = 0.25;
+
+  // ---- state
+  pos = new Vector3();
+  vel = new Vector3();
+  q = new Quaternion();
+  w = new Vector3();
+  /** normalized motor output (0..1) after motor lag */
+  motor = [0, 0, 0, 0];
+  thrust = [0, 0, 0, 0];
+  armed = false;
+  crashed = false;
+  grounded = false;
+  lastImpact = 0;
+  battery = new Battery();
+
+  private motors: Motor[] = [];
+  private contacts: ContactSphere[] = [];
+  private integ = new Vector3();
+  private spFilt = new Vector3();
+  private spPrev = new Vector3();
+  private noise = new Vector3();
+
+  constructor(cfg?: Partial<QuadConfig>) {
+    this.layout();
+    if (cfg) this.configure(cfg);
+  }
+
+  private layout(): void {
+    const a = this.arm;
+    // Diagonal pairs spin the same direction.
+    this.motors = [
+      { x: a, z: a, s: 1 }, // rear right
+      { x: -a, z: a, s: -1 }, // rear left
+      { x: a, z: -a, s: -1 }, // front right
+      { x: -a, z: -a, s: 1 }, // front left
+    ];
+    this.contacts = [
+      ...this.motors.map((m) => ({ o: new Vector3(m.x, 0, m.z), r: 0.03 })),
+      { o: new Vector3(0, 0.01, 0), r: 0.04 },
+      { o: new Vector3(0, 0.005, -0.085), r: 0.025 },
+    ];
+  }
+
+  configure(cfg: Partial<QuadConfig>): void {
+    if (cfg.mass !== undefined) {
+      const k = cfg.mass / 0.65;
+      this.mass = cfg.mass;
+      this.inertia.set(0.0028, 0.005, 0.0028).multiplyScalar(k);
+    }
+    if (cfg.twr !== undefined) this.twr = cfg.twr;
+    if (cfg.motorTau !== undefined) this.motorTau = cfg.motorTau;
+    if (cfg.dragScale !== undefined) this.dragScale = cfg.dragScale;
+    if (cfg.crash !== undefined) this.crashEnabled = cfg.crash;
+    if (cfg.crashSpeed !== undefined) this.crashSpeed = cfg.crashSpeed;
+    if (cfg.battery !== undefined) this.batteryEnabled = cfg.battery;
+    if (cfg.turbulence !== undefined) this.turbulence = cfg.turbulence;
+  }
+
+  /** Max thrust of one motor at nominal voltage (N). */
+  get maxMotorThrust(): number {
+    return (this.twr * this.mass * G) / 4;
+  }
+
+  get thrustScale(): number {
+    if (!this.batteryEnabled) return 1;
+    const v = this.battery.voltage / V_NOMINAL;
+    return v * v;
+  }
+
+  reset(pos: Vector3, yaw: number): void {
+    this.pos.copy(pos);
+    this.vel.set(0, 0, 0);
+    this.q.setFromAxisAngle(_axis.set(0, 1, 0), yaw);
+    this.w.set(0, 0, 0);
+    this.motor.fill(0);
+    this.thrust.fill(0);
+    this.integ.set(0, 0, 0);
+    this.spFilt.set(0, 0, 0);
+    this.spPrev.set(0, 0, 0);
+    this.noise.set(0, 0, 0);
+    this.armed = false;
+    this.crashed = false;
+    this.grounded = false;
+    this.lastImpact = 0;
+    this.battery.reset();
+  }
+
+  /** World "up" vector expressed in the body frame. */
+  upInBody(out: Vector3): Vector3 {
+    _qInv.copy(this.q).invert();
+    return out.set(0, 1, 0).applyQuaternion(_qInv);
+  }
+
+  /**
+   * Advances the simulation by dt.
+   * @param throttle 0..1
+   * @param rateSp body-frame angular rate setpoint (rad/s)
+   */
+  step(dt: number, throttle: number, rateSp: Vector3, world: CollisionWorld | null): void {
+    const I = this.inertia;
+    const active = this.armed && !this.crashed;
+    const tMax = this.maxMotorThrust * this.thrustScale;
+    _qInv.copy(this.q).invert();
+
+    // ---------------- flight controller: rate PID (in angular-acceleration space)
+    this.spFilt.lerp(rateSp, 1 - Math.exp(-dt / 0.01));
+    _alpha.subVectors(this.spFilt, this.spPrev).divideScalar(dt); // feed-forward
+    this.spPrev.copy(this.spFilt);
+    _err.subVectors(this.spFilt, this.w);
+    if (active && !(this.grounded && throttle < 0.05)) {
+      this.integ.x = clamp(this.integ.x + _err.x * this.ki.x * dt, -this.iLimit, this.iLimit);
+      this.integ.y = clamp(this.integ.y + _err.y * this.ki.y * dt, -this.iLimit, this.iLimit);
+      this.integ.z = clamp(this.integ.z + _err.z * this.ki.z * dt, -this.iLimit, this.iLimit);
+    } else {
+      this.integ.set(0, 0, 0);
+    }
+    _alpha.x += this.kp.x * _err.x + this.integ.x;
+    _alpha.y += this.kp.y * _err.y + this.integ.y;
+    _alpha.z += this.kp.z * _err.z + this.integ.z;
+    // desired torque = I*alpha + w x (I w)
+    _iw.set(I.x * this.w.x, I.y * this.w.y, I.z * this.w.z);
+    _tau.set(I.x * _alpha.x, I.y * _alpha.y, I.z * _alpha.z).add(_tmp.crossVectors(this.w, _iw));
+
+    // ---------------- mixer (thrust space, airmode)
+    const cmd = [0, 0, 0, 0];
+    if (active) {
+      const uBase = this.idle + (1 - this.idle) * clamp(throttle, 0, 1);
+      const tBase = thrustCurve(uBase) * tMax;
+      const tMin = thrustCurve(this.idle) * tMax;
+      const a2 = 4 * this.arm * this.arm;
+      const dT = this.motors.map((m) => (-m.z * _tau.x + m.x * _tau.z) / a2 + (m.s * _tau.y) / (4 * this.yawCoef));
+      let lo = Math.min(...dT), hi = Math.max(...dT);
+      const range = tMax - tMin;
+      if (hi - lo > range) {
+        const k = range / (hi - lo);
+        for (let i = 0; i < 4; i++) dT[i] *= k;
+        lo *= k;
+        hi *= k;
+      }
+      let shift = 0;
+      if (tBase + hi > tMax) shift = tMax - (tBase + hi);
+      else if (tBase + lo < tMin) shift = tMin - (tBase + lo);
+      for (let i = 0; i < 4; i++) cmd[i] = invThrustCurve((tBase + dT[i] + shift) / tMax);
+    }
+
+    // ---------------- motors & forces
+    const kLag = 1 - Math.exp(-dt / this.motorTau);
+    _vb.copy(this.vel).applyQuaternion(_qInv);
+    _fb.set(0, 0, 0);
+    _tau.set(0, 0, 0);
+    let current = 0.5;
+    for (let i = 0; i < 4; i++) {
+      const m = this.motors[i];
+      this.motor[i] += (cmd[i] - this.motor[i]) * kLag;
+      const u = this.motor[i];
+      const inflow = clamp(1 - _vb.y / (60 * u + 10), 0, 1.15);
+      const t = thrustCurve(u) * tMax * inflow;
+      this.thrust[i] = t;
+      _fb.y += t;
+      _tau.x += -m.z * t;
+      _tau.z += m.x * t;
+      _tau.y += m.s * this.yawCoef * t;
+      current += 25 * u * u;
+    }
+    if (this.batteryEnabled) this.battery.update(dt, current);
+
+    // aerodynamic drag (body frame, anisotropic)
+    const ds = this.dragScale;
+    _fb.x -= ds * (this.dragLin.x * _vb.x + this.dragQuad.x * Math.abs(_vb.x) * _vb.x);
+    _fb.y -= ds * (this.dragLin.y * _vb.y + this.dragQuad.y * Math.abs(_vb.y) * _vb.y);
+    _fb.z -= ds * (this.dragLin.z * _vb.z + this.dragQuad.z * Math.abs(_vb.z) * _vb.z);
+
+    _fw.copy(_fb).applyQuaternion(this.q);
+    _fw.y -= this.mass * G;
+
+    _tau.addScaledVector(this.w, -this.angularDamping);
+
+    // turbulence / dirty air
+    if (this.turbulence > 0) {
+      const k = dt / 0.04;
+      this.noise.x += (gauss() - this.noise.x) * k;
+      this.noise.y += (gauss() - this.noise.y) * k;
+      this.noise.z += (gauss() - this.noise.z) * k;
+      const amp = this.turbulence * (60 + 6 * this.vel.length()) * (active ? 1 : 0.2);
+      _tau.x += I.x * this.noise.x * amp;
+      _tau.y += I.y * this.noise.y * amp * 0.5;
+      _tau.z += I.z * this.noise.z * amp;
+    }
+
+    // ---------------- contacts
+    this.grounded = false;
+    if (world) this.solveContacts(world, _fw, _tau);
+
+    // ---------------- integrate (semi-implicit Euler)
+    this.vel.addScaledVector(_fw, dt / this.mass);
+    this.pos.addScaledVector(this.vel, dt);
+
+    _iw.set(I.x * this.w.x, I.y * this.w.y, I.z * this.w.z);
+    _tau.sub(_tmp.crossVectors(this.w, _iw));
+    this.w.x += (_tau.x / I.x) * dt;
+    this.w.y += (_tau.y / I.y) * dt;
+    this.w.z += (_tau.z / I.z) * dt;
+    const wl = this.w.length();
+    if (wl > 1e-9) {
+      _dq.setFromAxisAngle(_axis.copy(this.w).divideScalar(wl), wl * dt);
+      this.q.multiply(_dq).normalize();
+    }
+  }
+
+  private solveContacts(world: CollisionWorld, fw: Vector3, tau: Vector3): void {
+    const I = this.inertia;
+    for (const c of this.contacts) {
+      _rw.copy(c.o).applyQuaternion(this.q);
+      _pc.addVectors(this.pos, _rw);
+      const depth = world.query(_pc, c.r, _n);
+      if (depth <= 0) continue;
+      this.grounded = true;
+
+      // velocity of the contact point
+      _ww.copy(this.w).applyQuaternion(this.q);
+      _vp.crossVectors(_ww, _rw).add(this.vel);
+      const vn = _vp.dot(_n);
+
+      if (vn < -0.3) {
+        const impact = -vn;
+        this.lastImpact = Math.max(this.lastImpact, impact);
+        if (this.crashEnabled && impact > this.crashSpeed && !this.crashed) {
+          this.crashed = true;
+          this.armed = false;
+        }
+        // normal impulse
+        _nb.copy(_n).applyQuaternion(_qInv);
+        _rxn.crossVectors(c.o, _nb);
+        _tmp.set(_rxn.x / I.x, _rxn.y / I.y, _rxn.z / I.z);
+        const kN = 1 / this.mass + _nb.dot(_tmp2.crossVectors(_tmp, c.o));
+        const j = (-(1 + this.restitution) * vn) / kN;
+        this.vel.addScaledVector(_n, j / this.mass);
+        this.w.addScaledVector(_tmp, j);
+        // friction impulse
+        _vt.copy(_vp).addScaledVector(_n, -vn);
+        const vtl = _vt.length();
+        if (vtl > 1e-6) {
+          _vt.divideScalar(vtl);
+          _nb.copy(_vt).applyQuaternion(_qInv);
+          _rxn.crossVectors(c.o, _nb);
+          _tmp.set(_rxn.x / I.x, _rxn.y / I.y, _rxn.z / I.z);
+          const kT = 1 / this.mass + _nb.dot(_tmp2.crossVectors(_tmp, c.o));
+          const jt = Math.min(this.friction * j, vtl / kT);
+          this.vel.addScaledVector(_vt, -jt / this.mass);
+          this.w.addScaledVector(_tmp, -jt);
+        }
+        _ww.copy(this.w).applyQuaternion(this.q);
+        _vp.crossVectors(_ww, _rw).add(this.vel);
+      }
+
+      // penalty spring-damper (resting contact)
+      const vn2 = _vp.dot(_n);
+      const fn = Math.max(0, this.contactK * depth - this.contactC * vn2);
+      _tmp.copy(_n).multiplyScalar(fn);
+      _vt.copy(_vp).addScaledVector(_n, -vn2);
+      const vtl = _vt.length();
+      if (vtl > 1e-6) {
+        const ft = Math.min(this.friction * fn, this.frictionC * vtl);
+        _tmp.addScaledVector(_vt, -ft / vtl);
+      }
+      fw.add(_tmp);
+      _tmp.applyQuaternion(_qInv);
+      tau.add(_tmp2.crossVectors(c.o, _tmp));
+      if (this.crashed) tau.addScaledVector(this.w, -0.002);
+
+      // positional correction against deep penetration (tunnelling)
+      if (depth > c.r * 0.5) this.pos.addScaledVector(_n, depth - c.r * 0.5);
+    }
+  }
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
