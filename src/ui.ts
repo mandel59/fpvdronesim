@@ -1018,7 +1018,13 @@ export class SettingsUI {
       }),
       el('h3', { textContent: '画面表示' }),
       this.checkbox('人工水平儀', () => this.s.osd.horizon, (x) => (this.s.osd.horizon = x), () => this.D.osd.horizon),
+      el('p', {
+        className: 'hint',
+        textContent:
+          'Betaflight の OSD と同じく、機体の傾きに合わせて水平線が回転・上下します（ピッチ ±20° で枠の端）。カメラの傾きは考慮しないので、水平にホバリングしているときは画面中央に来ます。FPV 視点で表示されます。',
+      }),
       this.checkbox('サイドバー', () => this.s.osd.sidebars, (x) => (this.s.osd.sidebars = x), () => this.D.osd.sidebars),
+      el('p', { className: 'hint', textContent: '人工水平儀を読むときの基準になる、左右の目盛りです。FPV 視点で表示されます。' }),
       this.select<SpeedUnit>(
         '速度の単位',
         [
@@ -1029,11 +1035,6 @@ export class SettingsUI {
         (x) => (this.s.osd.speedUnit = x),
         () => this.D.osd.speedUnit,
       ),
-      el('p', {
-        className: 'hint',
-        textContent:
-          'Betaflight の OSD と同じく、人工水平儀は機体の傾きに合わせて水平線が回転・上下します（ピッチ ±20° で枠の端）。カメラの傾きは考慮しないので、水平にホバリングしているときは画面中央に来ます。サイドバーは水平線の基準になる左右の目盛りです。FPV 視点で表示されます。',
-      }),
       this.checkbox('スティック位置を表示', () => m.showSticks, (x) => (m.showSticks = x), () => this.D.sim.showSticks),
       el('h3', { textContent: 'グラフィック' }),
       this.checkbox('影', () => gr.shadows, (x) => (gr.shadows = x), () => this.D.graphics.shadows),
