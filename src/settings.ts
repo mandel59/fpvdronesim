@@ -5,9 +5,33 @@ export type ViewMode = 'fpv' | 'chase' | 'los';
 export type Channel = 'throttle' | 'yaw' | 'pitch' | 'roll';
 export const CHANNELS: Channel[] = ['throttle', 'yaw', 'pitch', 'roll'];
 
+/**
+ * How the throttle channel is read:
+ * - absolute: full stick travel = 0..100% (RC transmitter, non-centering stick)
+ * - spring:   center = 0%, full up = 100% (self-centering gamepad stick)
+ * - trigger:  analog trigger button (e.g. RT) = 0..100%
+ */
+export type ThrottleMode = 'absolute' | 'spring' | 'trigger';
+
+export type ButtonAction = 'reset' | 'mode' | 'view' | 'menu' | 'pause' | 'mute';
+export const BUTTON_ACTIONS: ButtonAction[] = ['reset', 'mode', 'view', 'menu', 'pause', 'mute'];
+
 export interface AxisMap {
   axis: number;
   invert: boolean;
+}
+
+/** Input configuration for one controller (keyed by Gamepad.id). */
+export interface InputProfile {
+  map: Record<Channel, AxisMap>;
+  throttleMode: ThrottleMode;
+  triggerButton: number;
+  /** per raw-axis calibration range */
+  calibMin: number[];
+  calibMax: number[];
+  deadband: number;
+  buttons: Record<ButtonAction, number>;
+  rumble: boolean;
 }
 
 export interface Settings {
@@ -15,13 +39,7 @@ export interface Settings {
     source: 'auto' | 'keyboard';
     /** -1 = first connected gamepad */
     gamepadIndex: number;
-    map: Record<Channel, AxisMap>;
-    /** per raw-axis calibration range */
-    calibMin: number[];
-    calibMax: number[];
-    deadband: number;
-    resetButton: number;
-    modeButton: number;
+    profiles: Record<string, InputProfile>;
   };
   rates: Record<'roll' | 'pitch' | 'yaw', RateAxis>;
   quad: {
@@ -51,38 +69,77 @@ export interface Settings {
   };
 }
 
-export const INPUT_PRESETS: Record<string, { label: string; map: Record<Channel, AxisMap> }> = {
+export interface InputPreset {
+  label: string;
+  profile: () => InputProfile;
+}
+
+const NO_BUTTONS: Record<ButtonAction, number> = { reset: -1, mode: -1, view: -1, menu: -1, pause: -1, mute: -1 };
+
+export const INPUT_PRESETS: Record<string, InputPreset> = {
   gamepad: {
     label: 'ゲームパッド (Mode 2)',
-    map: {
-      throttle: { axis: 1, invert: true },
-      yaw: { axis: 0, invert: false },
-      pitch: { axis: 3, invert: true },
-      roll: { axis: 2, invert: false },
-    },
+    profile: () => ({
+      map: {
+        throttle: { axis: 1, invert: true },
+        yaw: { axis: 0, invert: false },
+        pitch: { axis: 3, invert: true },
+        roll: { axis: 2, invert: false },
+      },
+      throttleMode: 'spring',
+      triggerButton: 7,
+      calibMin: [],
+      calibMax: [],
+      deadband: 0.08,
+      // W3C "standard" mapping: A, B, Y, Start, Back
+      buttons: { reset: 0, mode: 1, view: 3, menu: 9, pause: 8, mute: -1 },
+      rumble: true,
+    }),
+  },
+  gamepadTrigger: {
+    label: 'ゲームパッド (RT スロットル)',
+    profile: () => ({
+      ...INPUT_PRESETS.gamepad.profile(),
+      map: {
+        throttle: { axis: 1, invert: true },
+        yaw: { axis: 0, invert: false },
+        pitch: { axis: 3, invert: true },
+        roll: { axis: 2, invert: false },
+      },
+      throttleMode: 'trigger',
+    }),
   },
   transmitter: {
     label: '送信機 USB ジョイスティック (AETR)',
-    map: {
-      roll: { axis: 0, invert: false },
-      pitch: { axis: 1, invert: false },
-      throttle: { axis: 2, invert: false },
-      yaw: { axis: 3, invert: false },
-    },
+    profile: () => ({
+      map: {
+        roll: { axis: 0, invert: false },
+        pitch: { axis: 1, invert: false },
+        throttle: { axis: 2, invert: false },
+        yaw: { axis: 3, invert: false },
+      },
+      throttleMode: 'absolute',
+      triggerButton: 7,
+      calibMin: [],
+      calibMax: [],
+      deadband: 0.02,
+      buttons: { ...NO_BUTTONS },
+      rumble: false,
+    }),
   },
 };
+
+/** Default profile for a newly seen controller. */
+export function defaultProfileFor(pad: { mapping: string }): InputProfile {
+  return pad.mapping === 'standard' ? INPUT_PRESETS.gamepad.profile() : INPUT_PRESETS.transmitter.profile();
+}
 
 export function defaultSettings(): Settings {
   return {
     input: {
       source: 'auto',
       gamepadIndex: -1,
-      map: structuredClone(INPUT_PRESETS.gamepad.map),
-      calibMin: [],
-      calibMax: [],
-      deadband: 0.02,
-      resetButton: 0,
-      modeButton: -1,
+      profiles: {},
     },
     rates: {
       roll: { center: 70, max: 670, expo: 0.54 },
@@ -138,7 +195,19 @@ export function loadSettings(): Settings {
   const s = defaultSettings();
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) mergeInto(s as unknown as Record<string, unknown>, JSON.parse(raw));
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      mergeInto(s as unknown as Record<string, unknown>, parsed);
+      // profiles are a dynamic map: merge each one onto a full default profile
+      const profiles = parsed?.input?.profiles;
+      if (profiles && typeof profiles === 'object') {
+        for (const [id, p] of Object.entries(profiles)) {
+          const base = INPUT_PRESETS.transmitter.profile();
+          mergeInto(base as unknown as Record<string, unknown>, p);
+          s.input.profiles[id] = base;
+        }
+      }
+    }
   } catch {
     // ignore corrupt settings
   }

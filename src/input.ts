@@ -1,7 +1,7 @@
 import type { Sticks } from './controller';
-import { CHANNELS, type Channel, type Settings } from './settings';
+import { BUTTON_ACTIONS, CHANNELS, defaultProfileFor, saveSettings, type ButtonAction, type Channel, type InputProfile, type Settings } from './settings';
 
-export type Action = 'reset' | 'mode' | 'view' | 'menu' | 'pause' | 'mute';
+export type Action = ButtonAction;
 
 const KEY_ACTIONS: Record<string, Action> = {
   KeyR: 'reset',
@@ -20,6 +20,8 @@ export class InputManager {
   source: 'gamepad' | 'keyboard' = 'keyboard';
   gamepadName = '';
   onAction: (a: Action) => void = () => {};
+  /** Set while the settings UI is detecting a button, so presses are not treated as actions. */
+  suppressButtons = false;
 
   private keys = new Set<string>();
   private kb: Sticks = { throttle: 0, yaw: 0, pitch: 0, roll: 0 };
@@ -34,6 +36,7 @@ export class InputManager {
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => this.keys.clear());
+    window.addEventListener('gamepadconnected', (e) => this.profileFor(e.gamepad));
   }
 
   getGamepad(): Gamepad | null {
@@ -45,26 +48,53 @@ export class InputManager {
     return null;
   }
 
+  /** Returns (creating on first sight) the profile for a controller. */
+  profileFor(pad: Gamepad): InputProfile {
+    const profiles = this.settings.input.profiles;
+    let p = profiles[pad.id];
+    if (!p) {
+      p = defaultProfileFor(pad);
+      profiles[pad.id] = p;
+      saveSettings(this.settings);
+    }
+    return p;
+  }
+
+  /** Profile of the active controller, or null when none is connected. */
+  activeProfile(): InputProfile | null {
+    const pad = this.getGamepad();
+    return pad ? this.profileFor(pad) : null;
+  }
+
   /** Raw axes of the active gamepad (empty when none). */
   rawAxes(): readonly number[] {
     return this.getGamepad()?.axes ?? [];
   }
 
   /** Calibrated axis value in -1..1. */
-  axisValue(axes: readonly number[], index: number): number {
+  axisValue(p: InputProfile, axes: readonly number[], index: number): number {
     const raw = axes[index] ?? 0;
-    const lo = this.settings.input.calibMin[index];
-    const hi = this.settings.input.calibMax[index];
-    if (lo === undefined || hi === undefined || hi - lo < 0.2) return clamp(raw, -1, 1);
+    const lo = p.calibMin[index];
+    const hi = p.calibMax[index];
+    if (lo === undefined || hi === undefined || !(hi - lo >= 0.2)) return clamp(raw, -1, 1);
     return clamp(((raw - lo) / (hi - lo)) * 2 - 1, -1, 1);
   }
 
-  channelValue(axes: readonly number[], ch: Channel): number {
-    const m = this.settings.input.map[ch];
-    let v = this.axisValue(axes, m.axis);
+  channelValue(pad: Gamepad, ch: Channel): number {
+    const p = this.profileFor(pad);
+    if (ch === 'throttle' && p.throttleMode === 'trigger') {
+      const b = pad.buttons[p.triggerButton];
+      return b ? clamp(b.value, 0, 1) : 0;
+    }
+    const m = p.map[ch];
+    let v = this.axisValue(p, pad.axes, m.axis);
     if (m.invert) v = -v;
-    if (ch === 'throttle') return (v + 1) / 2;
-    const db = this.settings.input.deadband;
+    if (ch === 'throttle') {
+      if (p.throttleMode === 'absolute') return (v + 1) / 2;
+      // spring: center = 0, up = 1 (with a small deadband at center)
+      return v <= p.deadband ? 0 : (v - p.deadband) / (1 - p.deadband);
+    }
+    const db = p.deadband;
     if (Math.abs(v) < db) return 0;
     return Math.sign(v) * ((Math.abs(v) - db) / (1 - db));
   }
@@ -74,11 +104,15 @@ export class InputManager {
     if (pad) {
       this.source = 'gamepad';
       this.gamepadName = pad.id;
-      for (const ch of CHANNELS) this.sticks[ch] = this.channelValue(pad.axes, ch);
+      for (const ch of CHANNELS) this.sticks[ch] = this.channelValue(pad, ch);
+      const p = this.profileFor(pad);
       const btn = pad.buttons.map((b) => b.pressed);
-      const edge = (i: number) => i >= 0 && btn[i] && !this.prevButtons[i];
-      if (edge(this.settings.input.resetButton)) this.onAction('reset');
-      if (edge(this.settings.input.modeButton)) this.onAction('mode');
+      if (!this.suppressButtons) {
+        for (const a of BUTTON_ACTIONS) {
+          const i = p.buttons[a];
+          if (i >= 0 && btn[i] && !this.prevButtons[i]) this.onAction(a);
+        }
+      }
       this.prevButtons = btn;
       return;
     }
@@ -100,6 +134,14 @@ export class InputManager {
 
   resetKeyboardThrottle(): void {
     this.kb.throttle = 0;
+  }
+
+  /** Vibrates the active controller if supported and enabled (strength 0..1). */
+  rumble(strength: number, durationMs: number, force = false): void {
+    const pad = force || this.source === 'gamepad' ? this.getGamepad() : null;
+    if (!pad || (!force && !this.profileFor(pad).rumble)) return;
+    const s = clamp(strength, 0, 1);
+    pad.vibrationActuator?.playEffect('dual-rumble', { duration: durationMs, strongMagnitude: s, weakMagnitude: Math.min(1, s * 1.5) }).catch(() => {});
   }
 }
 

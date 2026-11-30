@@ -224,6 +224,7 @@ function frame(now: number): void {
   });
   if (quad.lastImpact > 0) {
     if (settings.audio.enabled) audio.impact(quad.lastImpact, settings.audio.volume / (1 + dist / 6));
+    if (quad.lastImpact > 2) input.rumble(quad.crashed ? 1 : quad.lastImpact / 10, quad.crashed ? 400 : 120);
     quad.lastImpact = 0;
   }
 

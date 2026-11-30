@@ -1,6 +1,47 @@
 import type { InputManager } from './input';
 import { actualRate } from './rates';
-import { CHANNELS, defaultSettings, INPUT_PRESETS, saveSettings, type Channel, type Settings } from './settings';
+import {
+  BUTTON_ACTIONS,
+  CHANNELS,
+  defaultSettings,
+  INPUT_PRESETS,
+  saveSettings,
+  type ButtonAction,
+  type Channel,
+  type InputProfile,
+  type Settings,
+  type ThrottleMode,
+} from './settings';
+
+const ACTION_LABEL: Record<ButtonAction, string> = {
+  reset: 'リセット',
+  mode: 'フライトモード切替',
+  view: '視点切替',
+  menu: '設定メニュー',
+  pause: '一時停止',
+  mute: 'サウンド オン/オフ',
+};
+
+/** Button names in the W3C standard gamepad mapping (Xbox layout). */
+const STD_BUTTON_NAMES: Record<number, string> = {
+  0: 'A',
+  1: 'B',
+  2: 'X',
+  3: 'Y',
+  4: 'LB',
+  5: 'RB',
+  6: 'LT',
+  7: 'RT',
+  8: 'Back',
+  9: 'Start',
+  10: 'L3',
+  11: 'R3',
+  12: '↑',
+  13: '↓',
+  14: '←',
+  15: '→',
+  16: 'Home',
+};
 
 const CH_LABEL: Record<Channel, string> = { throttle: 'スロットル', yaw: 'ヨー', pitch: 'ピッチ', roll: 'ロール' };
 const CH_PROMPT: Record<Channel, string> = {
@@ -22,7 +63,9 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props = {}, ch
 interface Detect {
   kind: 'axis' | 'button';
   channel?: Channel;
+  target?: ButtonAction | 'trigger';
   start: number[];
+  startButtons: boolean[];
   best: number;
   bestDelta: number;
   until: number;
@@ -38,6 +81,8 @@ export class SettingsUI {
   private statusEl!: HTMLElement;
   private rateCanvas!: HTMLCanvasElement;
   private padSelect!: HTMLSelectElement;
+  private placeholder: InputProfile = INPUT_PRESETS.gamepad.profile();
+  private lastPadId = '';
 
   constructor(private s: Settings, private input: InputManager, private onChange: () => void) {
     this.root = el('div', { id: 'menu', className: 'hidden' });
@@ -56,6 +101,7 @@ export class SettingsUI {
     } else {
       this.detect = null;
       this.calibrating = false;
+      this.input.suppressButtons = false;
     }
   }
 
@@ -152,69 +198,118 @@ export class SettingsUI {
     this.root.append(panel);
   }
 
+  /** Profile of the connected controller (or a throwaway placeholder when none). */
+  private prof(): InputProfile {
+    return this.input.activeProfile() ?? this.placeholder;
+  }
+
   private buildControls(): HTMLElement {
     const page = el('div');
     this.padSelect = el('select');
     this.padSelect.addEventListener('change', () => {
       this.s.input.gamepadIndex = parseInt(this.padSelect.value, 10);
       this.changed();
+      this.refreshAll();
     });
     page.append(
       this.select('入力', [['auto', 'ゲームパッド/送信機 (接続時)'], ['keyboard', 'キーボードのみ']], () => this.s.input.source, (v) => (this.s.input.source = v)),
       el('div', { className: 'row' }, [el('label', { textContent: 'デバイス' }), this.padSelect]),
     );
+    const devInfo = el('div', { className: 'hint' });
+    this.refreshers.push(() => {
+      const pad = this.input.getGamepad();
+      devInfo.textContent = pad
+        ? `設定はこのデバイス専用に保存されます（${pad.mapping === 'standard' ? '標準ゲームパッド配置' : '独自配置'}）`
+        : 'コントローラー未接続：何かボタンを押すとブラウザーが認識します。';
+    });
+    page.append(devInfo);
+
     const presets = el('div', { className: 'row' }, [el('label', { textContent: 'プリセット' })]);
     for (const p of Object.values(INPUT_PRESETS)) {
       presets.append(
         this.button(p.label, () => {
-          this.s.input.map = structuredClone(p.map);
+          if (!this.input.activeProfile()) return;
+          Object.assign(this.prof(), p.profile());
           this.refreshAll();
           this.changed();
         }),
       );
     }
     page.append(presets);
-    this.statusEl = el('div', { className: 'status', textContent: 'ボタンを押すとブラウザーがコントローラーを認識します。' });
+    this.statusEl = el('div', { className: 'status', textContent: '「検出」を押してから、指示どおりにスティックやボタンを操作してください。' });
     page.append(this.statusEl);
+
+    page.append(
+      this.select<ThrottleMode>(
+        'スロットル方式',
+        [
+          ['spring', 'センター = 0%（ゲームパッドのスティック）'],
+          ['absolute', '全範囲（送信機のスロットル）'],
+          ['trigger', 'トリガー（RT など）'],
+        ],
+        () => this.prof().throttleMode,
+        (v) => {
+          this.prof().throttleMode = v;
+          this.refreshAll();
+        },
+      ),
+    );
 
     // channel mapping table
     const table = el('table', { className: 'map' });
     table.append(el('tr', {}, ['チャンネル', '軸', '反転', '', '出力'].map((t) => el('th', { textContent: t }))));
     for (const ch of CHANNELS) {
       const axisSel = el('select');
-      for (let i = 0; i < 8; i++) axisSel.append(el('option', { value: String(i), textContent: `Axis ${i}` }));
+      for (let i = 0; i < 10; i++) axisSel.append(el('option', { value: String(i), textContent: `Axis ${i}` }));
       axisSel.addEventListener('change', () => {
-        this.s.input.map[ch].axis = parseInt(axisSel.value, 10);
+        this.prof().map[ch].axis = parseInt(axisSel.value, 10);
         this.changed();
       });
       const inv = el('input', { type: 'checkbox' });
       inv.addEventListener('change', () => {
-        this.s.input.map[ch].invert = inv.checked;
+        this.prof().map[ch].invert = inv.checked;
         this.changed();
       });
+      const det = this.button('検出', () => this.startDetect({ kind: 'axis', channel: ch }));
       this.refreshers.push(() => {
-        axisSel.value = String(this.s.input.map[ch].axis);
-        inv.checked = this.s.input.map[ch].invert;
+        const p = this.prof();
+        axisSel.value = String(p.map[ch].axis);
+        inv.checked = p.map[ch].invert;
+        const viaTrigger = ch === 'throttle' && p.throttleMode === 'trigger';
+        axisSel.disabled = inv.disabled = det.disabled = viaTrigger;
       });
       const meter = el('div', { className: 'meter' }, [el('div', { className: 'fill' })]);
       const fill = meter.firstChild as HTMLElement;
       this.live.push(() => {
-        const axes = this.input.rawAxes();
-        const v = axes.length ? this.input.channelValue(axes, ch) : this.input.sticks[ch];
+        const pad = this.input.getGamepad();
+        const v = pad ? this.input.channelValue(pad, ch) : this.input.sticks[ch];
         const n = ch === 'throttle' ? v : (v + 1) / 2;
         fill.style.width = `${(n * 100).toFixed(1)}%`;
       });
-      const det = this.button('検出', () => this.startDetect({ kind: 'axis', channel: ch }));
       table.append(el('tr', {}, [el('td', { textContent: CH_LABEL[ch] }), el('td', {}, [axisSel]), el('td', {}, [inv]), el('td', {}, [det]), el('td', {}, [meter])]));
     }
     page.append(table);
 
+    const trigLbl = el('span', { className: 'val' });
+    const trigRow = el('div', { className: 'row' }, [
+      el('label', { textContent: 'スロットル トリガー' }),
+      trigLbl,
+      this.button('検出', () => this.startDetect({ kind: 'button', target: 'trigger' })),
+    ]);
+    this.refreshers.push(() => {
+      const p = this.prof();
+      trigLbl.textContent = `Button ${p.triggerButton}`;
+      trigRow.classList.toggle('hidden', p.throttleMode !== 'trigger');
+    });
+    page.append(trigRow);
+
     // calibration
     const calBtn = this.button('キャリブレーション開始', () => {
+      if (!this.input.activeProfile()) return;
       if (!this.calibrating) {
         this.calibrating = true;
-        this.s.input.calibMin = [];
-        this.s.input.calibMax = [];
+        this.prof().calibMin = [];
+        this.prof().calibMax = [];
         calBtn.textContent = 'キャリブレーション完了';
         this.statusEl.textContent = '全てのスティックを端から端まで大きく回してから「完了」を押してください。';
       } else {
@@ -225,29 +320,43 @@ export class SettingsUI {
       }
     });
     const clearCal = this.button('キャリブレーション解除', () => {
-      this.s.input.calibMin = [];
-      this.s.input.calibMax = [];
+      this.prof().calibMin = [];
+      this.prof().calibMax = [];
       this.changed();
     });
     page.append(el('div', { className: 'row' }, [el('label', { textContent: 'キャリブレーション' }), calBtn, clearCal]));
-    page.append(this.slider('デッドバンド', 0, 0.15, 0.005, () => this.s.input.deadband, (v) => (this.s.input.deadband = v), (v) => v.toFixed(3)));
+    page.append(this.slider('デッドバンド', 0, 0.25, 0.005, () => this.prof().deadband, (v) => (this.prof().deadband = v), (v) => v.toFixed(3)));
 
-    const resetLbl = el('span', { className: 'val' });
-    const modeLbl = el('span', { className: 'val' });
-    this.refreshers.push(() => {
-      resetLbl.textContent = this.s.input.resetButton >= 0 ? `Button ${this.s.input.resetButton}` : 'なし';
-      modeLbl.textContent = this.s.input.modeButton >= 0 ? `Button ${this.s.input.modeButton}` : 'なし';
-    });
-    page.append(
-      el('div', { className: 'row' }, [el('label', { textContent: 'リセットボタン' }), resetLbl, this.button('検出', () => this.startDetect({ kind: 'button', channel: undefined }, 'reset'))]),
-      el('div', { className: 'row' }, [el('label', { textContent: 'モード切替ボタン' }), modeLbl, this.button('検出', () => this.startDetect({ kind: 'button', channel: undefined }, 'mode'))]),
-    );
+    // button assignments
+    page.append(el('h3', { textContent: 'ボタン割り当て' }));
+    const btable = el('table', { className: 'map' });
+    for (const a of BUTTON_ACTIONS) {
+      const lbl = el('span');
+      this.refreshers.push(() => {
+        const i = this.prof().buttons[a];
+        lbl.textContent = i >= 0 ? `Button ${i}${STD_BUTTON_NAMES[i] ? ` (${STD_BUTTON_NAMES[i]})` : ''}` : 'なし';
+      });
+      const det = this.button('検出', () => this.startDetect({ kind: 'button', target: a }));
+      const clr = this.button('解除', () => {
+        this.prof().buttons[a] = -1;
+        this.refreshAll();
+        this.changed();
+      });
+      btable.append(el('tr', {}, [el('td', { textContent: ACTION_LABEL[a] }), el('td', {}, [lbl]), el('td', {}, [det, ' ', clr])]));
+    }
+    page.append(btable);
 
-    // raw axes
+    const rumbleRow = this.checkbox('振動（クラッシュ時）', () => this.prof().rumble, (v) => (this.prof().rumble = v));
+    rumbleRow.append(this.button('テスト', () => this.input.rumble(0.8, 300, true)));
+    page.append(rumbleRow);
+
+    // raw axes & buttons
     const raw = el('div', { className: 'raw' });
-    page.append(el('h3', { textContent: '生の軸の値' }), raw);
+    const rawButtons = el('div', { className: 'raw' });
+    page.append(el('h3', { textContent: '生の入力値' }), raw, rawButtons);
     this.live.push(() => {
-      const axes = this.input.rawAxes();
+      const pad = this.input.getGamepad();
+      const axes = pad?.axes ?? [];
       if (axes.length && raw.firstChild?.nodeType === Node.TEXT_NODE) raw.textContent = '';
       while (raw.children.length < axes.length) {
         raw.append(el('div', { className: 'rawrow' }, [el('span'), el('div', { className: 'meter' }, [el('div', { className: 'fill' })])]));
@@ -259,28 +368,35 @@ export class SettingsUI {
         ((row.lastChild as HTMLElement).firstChild as HTMLElement).style.width = `${(((v + 1) / 2) * 100).toFixed(1)}%`;
       });
       if (!axes.length) raw.textContent = '（コントローラー未接続）';
+      const pressed = pad ? pad.buttons.map((b, i) => (b.pressed || b.value > 0.05 ? `${i}${b.value > 0 && b.value < 1 ? `:${b.value.toFixed(2)}` : ''}` : '')).filter(Boolean) : [];
+      rawButtons.textContent = pad ? `押されているボタン: ${pressed.join(', ') || 'なし'}` : '';
     });
     return page;
   }
 
-  private detectTarget: 'reset' | 'mode' = 'reset';
-
-  private startDetect(d: { kind: 'axis' | 'button'; channel?: Channel }, target: 'reset' | 'mode' = 'reset'): void {
+  private startDetect(d: { kind: 'axis'; channel: Channel } | { kind: 'button'; target: ButtonAction | 'trigger' }): void {
     const pad = this.input.getGamepad();
     if (!pad) {
       this.statusEl.textContent = 'コントローラーが見つかりません。ボタンを押して認識させてください。';
       return;
     }
-    this.detectTarget = target;
     this.detect = {
       kind: d.kind,
-      channel: d.channel,
+      channel: d.kind === 'axis' ? d.channel : undefined,
+      target: d.kind === 'button' ? d.target : undefined,
       start: [...pad.axes],
+      startButtons: pad.buttons.map((b) => b.pressed || b.value > 0.5),
       best: -1,
       bestDelta: 0,
       until: performance.now() + (d.kind === 'axis' ? 3000 : 5000),
     };
-    this.statusEl.textContent = d.kind === 'axis' ? CH_PROMPT[d.channel!] : '割り当てるボタンを押してください';
+    this.input.suppressButtons = d.kind === 'button';
+    this.statusEl.textContent =
+      d.kind === 'axis'
+        ? CH_PROMPT[d.channel]
+        : d.target === 'trigger'
+          ? 'スロットルに使うトリガーを押し込んでください'
+          : `「${ACTION_LABEL[d.target]}」に割り当てるボタンを押してください`;
   }
 
   private updateDetect(): void {
@@ -288,18 +404,19 @@ export class SettingsUI {
     if (!d) return;
     const pad = this.input.getGamepad();
     if (!pad) return;
+    const p = this.prof();
     if (d.kind === 'button') {
-      const i = pad.buttons.findIndex((b) => b.pressed);
+      const i = pad.buttons.findIndex((b, k) => (b.pressed || b.value > 0.5) && !d.startButtons[k]);
       if (i >= 0) {
-        if (this.detectTarget === 'reset') this.s.input.resetButton = i;
-        else this.s.input.modeButton = i;
+        if (d.target === 'trigger') p.triggerButton = i;
+        else if (d.target) p.buttons[d.target] = i;
         this.statusEl.textContent = `Button ${i} を割り当てました。`;
-        this.detect = null;
+        this.finishDetect();
         this.refreshAll();
         this.changed();
       } else if (performance.now() > d.until) {
         this.statusEl.textContent = 'タイムアウトしました。';
-        this.detect = null;
+        this.finishDetect();
       }
       return;
     }
@@ -312,15 +429,21 @@ export class SettingsUI {
     });
     if (performance.now() > d.until) {
       if (d.best >= 0 && Math.abs(d.bestDelta) > 0.3 && d.channel) {
-        this.s.input.map[d.channel] = { axis: d.best, invert: d.bestDelta < 0 };
+        p.map[d.channel] = { axis: d.best, invert: d.bestDelta < 0 };
         this.statusEl.textContent = `${CH_LABEL[d.channel]} → Axis ${d.best}${d.bestDelta < 0 ? '（反転）' : ''}`;
         this.refreshAll();
         this.changed();
       } else {
         this.statusEl.textContent = '動きを検出できませんでした。もう一度試してください。';
       }
-      this.detect = null;
+      this.finishDetect();
     }
+  }
+
+  private finishDetect(): void {
+    this.detect = null;
+    // keep suppressing until the detected button is released
+    setTimeout(() => (this.input.suppressButtons = false), 400);
   }
 
   private refreshPads(): void {
@@ -440,6 +563,7 @@ export class SettingsUI {
       el('p', {
         className: 'hint',
         textContent:
+          'ゲームパッド（標準配置）: 左スティック = スロットル（上に倒した量）/ヨー、右スティック = ピッチ/ロール。A リセット、B モード切替、Y 視点、Start 設定、Back 一時停止。スロットル方式は「操作」タブでトリガー（RT）や全範囲にも変更できます。' +
           'RC 送信機は USB ジョイスティックモード (EdgeTX: USB → Joystick) で接続し、「検出」で各スティックを割り当ててください。リセットからスロットルを下げるとアームされます。番号付きゲートを順番に通過し、緑に光るのが次のゲートです。',
       }),
     ]);
@@ -448,11 +572,18 @@ export class SettingsUI {
   /** Call every frame. */
   update(): void {
     if (!this.open) return;
+    const padId = this.input.getGamepad()?.id ?? '';
+    if (padId !== this.lastPadId) {
+      this.lastPadId = padId;
+      this.refreshPads();
+      this.refreshAll();
+    }
     this.updateDetect();
-    if (this.calibrating) {
+    const prof = this.input.activeProfile();
+    if (this.calibrating && prof) {
       const axes = this.input.rawAxes();
       axes.forEach((v, i) => {
-        const mn = this.s.input.calibMin, mx = this.s.input.calibMax;
+        const mn = prof.calibMin, mx = prof.calibMax;
         while (mn.length <= i) mn.push(Infinity);
         while (mx.length <= i) mx.push(-Infinity);
         mn[i] = Math.min(mn[i], v);
