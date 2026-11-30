@@ -228,6 +228,40 @@ export class Autopilot {
     return this.path[best];
   }
 
+  private readonly _ptI: PathPoint = { p: new Vector3(), t: new Vector3(), k: new Vector3(), v: 0, seg: 0 };
+  private readonly _aheadI: PathPoint = { p: new Vector3(), t: new Vector3(), k: new Vector3(), v: 0, seg: 0 };
+  private readonly _seg = new Vector3();
+  private readonly _rel = new Vector3();
+
+  /** Closest point to `pos` near sample i as a fractional index (projection onto the adjacent segments). */
+  private fractionalIndex(arr: PathPoint[], i: number, closed: boolean, pos: Vector3): number {
+    const n = arr.length;
+    const get = (j: number) => (closed ? arr[((j % n) + n) % n] : arr[Math.max(0, Math.min(n - 1, j))]);
+    const proj = (a: PathPoint, b: PathPoint) => {
+      this._seg.subVectors(b.p, a.p);
+      const l2 = this._seg.lengthSq();
+      return l2 < 1e-12 ? 0 : this._rel.subVectors(pos, a.p).dot(this._seg) / l2;
+    };
+    const fwd = proj(get(i), get(i + 1));
+    if (fwd > 0) return i + Math.min(1, fwd);
+    return i - 1 + Math.max(0, Math.min(1, proj(get(i - 1), get(i))));
+  }
+
+  /** Path state at a fractional index (linear interpolation of position, tangent, curvature, speed). */
+  private pointAt(arr: PathPoint[], fi: number, closed: boolean, out: PathPoint): PathPoint {
+    const n = arr.length;
+    let i = Math.floor(fi), f = fi - i;
+    if (!closed && i >= n - 1) (i = n - 1), (f = 0);
+    if (!closed && i < 0) (i = 0), (f = 0);
+    const a = arr[((i % n) + n) % n], b = arr[(((i + 1) % n) + n) % n];
+    out.p.lerpVectors(a.p, b.p, f);
+    out.t.lerpVectors(a.t, b.t, f).normalize();
+    out.k.lerpVectors(a.k, b.k, f);
+    out.v = a.v + (b.v - a.v) * f;
+    out.seg = a.seg;
+    return out;
+  }
+
   /** Writes the body-rate setpoint into `rateOut` and returns throttle (0..1). */
   compute(quad: Quad, gates: Gate[], nextGate: number, rateOut: Vector3, dt: number): number {
     if (this.gatesRef !== gates) {
@@ -253,18 +287,24 @@ export class Autopilot {
         this.idx = this.entryJoin; // carry on along the loop from where the entry joined it
       }
     }
+    // Reference point interpolated between samples (continuous closest point), so the targets do not
+    // step every time the drone passes a sample (~0.3 m apart): those steps showed up as stick jitter.
     if (this.entry.length) {
-      pt = this.entry[this.entryIdx];
-      ahead = this.entry[Math.min(this.entry.length - 1, this.entryIdx + 3)];
+      const fi = this.fractionalIndex(this.entry, this.entryIdx, false, quad.pos);
+      pt = this.pointAt(this.entry, fi, false, this._ptI);
+      ahead = this.pointAt(this.entry, fi + 3, false, this._aheadI);
     } else {
-      pt = this.locate(quad.pos, nextGate);
+      this.locate(quad.pos, nextGate);
+      const fi = this.fractionalIndex(this.path, this.idx, true, quad.pos);
+      pt = this.pointAt(this.path, fi, true, this._ptI);
       // small lookahead on the reference so the drone leads the turn
-      ahead = this.path[(this.idx + 6) % this.path.length];
+      ahead = this.pointAt(this.path, fi + 6, true, this._aheadI);
     }
 
     // desired velocity: along the path + cross-track correction.
     // Slow down while far from the path (e.g. right after take-off) so it can converge before a gate.
     const err = this._acc.subVectors(pt.p, quad.pos);
+    err.addScaledVector(pt.t, -err.dot(pt.t)); // cross-track only: the along-track part is the speed's job
     const errY = err.y;
     const vRef = pt.v / (1 + err.length() / 1.5);
     const vDes = this._vDes.copy(ahead.t).multiplyScalar(vRef);
