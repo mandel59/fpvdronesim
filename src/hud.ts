@@ -235,7 +235,9 @@ export class Hud {
       const low = cell < BATT_WARNING_CELL;
       const vColor = low ? (blink ? '#f44' : '#fff') : cell < 3.7 ? '#fc6' : '#fff';
       this.text(`${h.voltage.toFixed(1)}V`, W - pad, pad, 'right', 22, vColor);
-      this.text(`${h.current.toFixed(0)}A ${h.mAh.toFixed(0)}mAh`, W - pad, pad + line, 'right', 16, '#ddd');
+      // one decimal below 10 A: the ~0.5 A of FC / VTX / camera at rest would otherwise read "1A"
+      const amps = h.current < 9.95 ? h.current.toFixed(1) : h.current.toFixed(0);
+      this.text(`${amps}A ${h.mAh.toFixed(0)}mAh`, W - pad, pad + line, 'right', 16, '#ddd');
       if (cell < BATT_MIN_CELL) this.text('LAND NOW', W / 2, H / 2 + 34 * k, 'center', 30, blink ? '#f44' : '#fff');
       else if (low) this.text('LOW BATTERY', W - pad, pad + line * 2, 'right', 16, blink ? '#f44' : '#fff');
     } else {
