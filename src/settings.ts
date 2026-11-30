@@ -111,6 +111,13 @@ export interface Settings {
     shadows: boolean;
     pixelRatio: number;
   };
+  /** on-screen display elements (Betaflight OSD-like) */
+  osd: {
+    /** artificial horizon line following the craft attitude */
+    horizon: boolean;
+    /** horizon sidebars */
+    sidebars: boolean;
+  };
   video: {
     /** electronic image stabilization of the FPV camera */
     stabilizer: StabMode;
@@ -263,6 +270,10 @@ export function defaultSettings(): Settings {
     graphics: {
       shadows: true,
       pixelRatio: Math.min(2, globalThis.devicePixelRatio ?? 1),
+    },
+    osd: {
+      horizon: true,
+      sidebars: true,
     },
     video: {
       stabilizer: 'off',

@@ -30,7 +30,14 @@ export interface HudInfo {
   sticks: { throttle: number; yaw: number; pitch: number; roll: number } | null;
   /** persistent message shown near the bottom (e.g. demo instructions) */
   banner: string;
+  /** craft attitude for the artificial horizon (rad; roll right +, pitch nose-up +), or null to hide */
+  horizon: { roll: number; pitch: number } | null;
+  /** horizon sidebars (static brackets left / right of centre) */
+  sidebars: boolean;
 }
+
+/** Betaflight osd_ahi_max_pitch: the horizon reaches the edge of its box at this pitch. */
+const AHI_MAX_PITCH = (20 * Math.PI) / 180;
 
 function fmtTime(t: number): string {
   if (!isFinite(t)) return '--:--.--';
@@ -104,6 +111,84 @@ export class Hud {
     }
   }
 
+  /**
+   * Betaflight-style artificial horizon and sidebars. The box is sized like the analog OSD element
+   * (sidebars ±7 of 30 columns, ±3 of 16 rows); the horizon follows the craft attitude, not the camera.
+   */
+  private drawHorizon(h: HudInfo, W: number, H: number): void {
+    const g = this.ctx;
+    const k = this.scale;
+    const cx = W / 2, cy = H / 2;
+    const halfW = Math.min(W * 0.23, H * 0.42);
+    const halfH = Math.min(H * 0.19, halfW * 0.8);
+    const outline = (draw: () => void, width: number, color: string) => {
+      g.lineCap = 'round';
+      g.strokeStyle = 'rgba(0,0,0,0.85)';
+      g.lineWidth = width + 3 * k;
+      draw();
+      g.strokeStyle = color;
+      g.lineWidth = width;
+      draw();
+    };
+
+    if (h.sidebars) {
+      const tick = 7 * k;
+      outline(
+        () => {
+          g.beginPath();
+          for (const side of [-1, 1]) {
+            const x = cx + side * halfW;
+            g.moveTo(x, cy - halfH);
+            g.lineTo(x, cy + halfH);
+            for (let i = -3; i <= 3; i++) {
+              if (i === 0) continue;
+              const y = cy + (i / 3) * halfH;
+              g.moveTo(x, y);
+              g.lineTo(x - side * tick * 0.6, y);
+            }
+            // centre arrow pointing inwards (the "<" ">" of the analog OSD)
+            g.moveTo(x - side * tick * 1.6, cy);
+            g.lineTo(x - side * tick * 0.4, cy - tick * 0.7);
+            g.moveTo(x - side * tick * 1.6, cy);
+            g.lineTo(x - side * tick * 0.4, cy + tick * 0.7);
+          }
+          g.stroke();
+        },
+        2 * k,
+        'rgba(255,255,255,0.9)',
+      );
+    }
+
+    if (h.horizon) {
+      const { roll, pitch } = h.horizon;
+      // nose up -> horizon moves down; clipped to the box like the analog element
+      const dy = Math.max(-1, Math.min(1, pitch / AHI_MAX_PITCH)) * halfH;
+      const len = halfW * 0.6;
+      const c = Math.cos(roll), s = Math.sin(roll);
+      g.save();
+      g.beginPath();
+      g.rect(cx - halfW + 4 * k, cy - halfH - 2 * k, 2 * (halfW - 4 * k), 2 * (halfH + 2 * k));
+      g.clip();
+      const dash = len / 4.5;
+      outline(
+        () => {
+          g.beginPath();
+          // dashed like the row of "-" characters; rolling right turns the view clockwise, so the
+          // world horizon (and this line) rises on the right
+          for (let t = -len; t < len - 1e-6; t += dash) {
+            const a = t + dash * 0.2, b = t + dash * 0.8;
+            g.moveTo(cx + a * c, cy + dy - a * s);
+            g.lineTo(cx + b * c, cy + dy - b * s);
+          }
+          g.stroke();
+        },
+        2.5 * k,
+        '#fff',
+      );
+      g.restore();
+    }
+  }
+
   draw(h: HudInfo): void {
     const g = this.ctx;
     const W = this.canvas.width, H = this.canvas.height, k = this.scale;
@@ -148,6 +233,8 @@ export class Hud {
     this.text(`ALT ${h.altitude.toFixed(1)}m`, W - pad, H - pad - line, 'right', 20);
     this.text(`FLY ${fmtTime(h.flightTime).slice(0, -3)}`, W - pad, H - pad, 'right', 20);
     this.text(`${Math.round(h.fps)} fps`, W - pad, H - pad - line * 2, 'right', 12, '#aaa');
+
+    if (h.horizon || h.sidebars) this.drawHorizon(h, W, H);
 
     // crosshair
     if (h.view === 'FPV') {

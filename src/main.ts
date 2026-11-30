@@ -45,6 +45,7 @@ const fpvCam = new THREE.PerspectiveCamera(80, 1, 0.05, 4000);
 scene.add(fpvCam);
 const stabilizer = new CameraStabilizer();
 const _mountQ = new THREE.Quaternion();
+const _euler = new THREE.Euler();
 const extCam = new THREE.PerspectiveCamera(70, 1, 0.05, 4000);
 scene.add(extCam);
 
@@ -371,7 +372,12 @@ function frame(now: number): void {
   }
 
   const b = quad.battery;
+  // craft attitude for the OSD horizon (body: -Z forward, +X right)
+  _euler.setFromQuaternion(quad.q, 'YXZ');
+  const fpvView = settings.sim.view === 'fpv';
   hud.draw({
+    horizon: fpvView && settings.osd.horizon ? { roll: -_euler.z, pitch: _euler.x } : null,
+    sidebars: fpvView && settings.osd.sidebars,
     mode: demo.active ? 'DEMO' : settings.sim.mode === 'acro' ? 'ACRO' : 'ANGLE',
     view: settings.sim.view.toUpperCase(),
     armed: quad.armed,
