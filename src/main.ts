@@ -8,6 +8,7 @@ import { fmtTime, Hud } from './hud';
 import { InputManager } from './input';
 import { Quad } from './quad';
 import { CameraStabilizer, stabFovScale } from './stabilizer';
+import { ChaseHeading } from './chaseCam';
 import { RaceTracker } from './race';
 import { fcThrottle, fcThrottleInverse } from './fc';
 import { loadSettings, saveSettings, STD_BUTTON_NAMES, type ButtonAction, type ViewMode } from './settings';
@@ -78,6 +79,7 @@ function resetDrone(): void {
   input.resetKeyboardThrottle();
   extCam.position.copy(world.start.pos).add(new THREE.Vector3(0, 1, 3));
   stabilizer.reset();
+  chaseHeading.reset(quad.q);
 }
 
 function applySettings(): void {
@@ -214,8 +216,14 @@ function stepPhysics(dt: number): void {
   }
 }
 
+/** chase camera heading that does not swing round in flips */
+const chaseHeading = new ChaseHeading();
+let lastView: ViewMode | '' = '';
+
 function updateCameras(dt: number): THREE.Camera {
   const view = settings.sim.view;
+  const prevView = lastView;
+  lastView = view;
   model.group.visible = view !== 'fpv';
   if (view === 'fpv') {
     droneRoot.updateMatrixWorld();
@@ -226,10 +234,8 @@ function updateCameras(dt: number): THREE.Camera {
   }
   stabilizer.reset();
   if (view === 'chase') {
-    const fwd = tmp.set(0, 0, -1).applyQuaternion(quad.q);
-    fwd.y = 0;
-    if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, -1);
-    fwd.normalize();
+    if (prevView !== 'chase') chaseHeading.reset(quad.q);
+    const fwd = chaseHeading.update(quad.q, dt);
     chaseTarget.copy(quad.pos).addScaledVector(fwd, -2.2).add(new THREE.Vector3(0, 0.8, 0));
     chaseTarget.y = Math.max(chaseTarget.y, 0.3);
     extCam.position.lerp(chaseTarget, 1 - Math.exp(-dt * 10));

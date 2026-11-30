@@ -150,6 +150,7 @@ src/
   world.ts       シーン（空・地形・ゲート・木・建物）
   droneModel.ts  機体の 3D モデル
   stabilizer.ts  FPV カメラの電子式手ブレ補正・水平維持
+  chaseCam.ts    追従カメラの向き（宙返りで回り込まない）
   input.ts       ゲームパッド / キーボード入力
   hud.ts         OSD 表示
   ui.ts          設定メニュー
