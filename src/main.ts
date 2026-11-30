@@ -126,6 +126,7 @@ const tutorial = new Tutorial({
   resetDrone,
   applySettings,
   chime: () => settings.audio.enabled && audio.chime(settings.audio.volume),
+  turtleActive: () => turtleOn,
 });
 const demo = new DemoMode({
   quad,

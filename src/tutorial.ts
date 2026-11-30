@@ -12,6 +12,8 @@ export interface TutorialHost {
   resetDrone: () => void;
   applySettings: () => void;
   chime: () => void;
+  /** turtle mode (flip over after crash) is engaged */
+  turtleActive: () => boolean;
 }
 
 /** Control names for the current input device, used in instructions. */
@@ -29,6 +31,7 @@ interface Names {
   tutorial: string;
   cancel: string;
   demo: string;
+  turtle: string;
 }
 
 function names(input: InputManager): Names {
@@ -48,6 +51,7 @@ function names(input: InputManager): Names {
       tutorial: 'T',
       cancel: 'Esc',
       demo: 'G',
+      turtle: 'F',
     };
   }
   const p = input.profileFor(pad);
@@ -61,6 +65,7 @@ function names(input: InputManager): Names {
     mode: btn(p.buttons.mode, 'M キー'),
     tutorial: btn(p.buttons.tutorial, 'T キー'),
     demo: btn(p.buttons.demo, 'G キー'),
+    turtle: btn(p.buttons.turtle, 'F キー'),
     cancel: p.buttons.menu >= 0 ? `${btn(p.buttons.menu, '')} / Esc` : 'Esc',
   };
   if (p.throttleMode === 'trigger') {
@@ -141,6 +146,18 @@ function turnBothWays(h: TutorialHost, s: StepState, each: number, minSpeed: num
     else s.rightTurn -= d;
   }
   return (Math.min(each, s.leftTurn) + Math.min(each, s.rightTurn)) / (2 * each);
+}
+
+/**
+ * Landing objective: resting on the ground, still and within `maxTiltDeg` of level for 1 s. The
+ * throttle position does not matter (a quad sitting still is landed), and righting it with turtle
+ * mode and letting it settle counts too.
+ */
+function landed(h: TutorialHost, s: StepState, dt: number, maxTiltDeg: number): number {
+  const q = h.quad;
+  const ok = q.grounded && q.vel.length() < 0.5 && q.w.length() < 1 && tilt(q) < (maxTiltDeg * Math.PI) / 180 && !h.turtleActive();
+  s.hold = ok ? s.hold + dt : 0;
+  return s.hold;
 }
 
 function horizDist(a: Vector3, b: Vector3): number {
@@ -238,13 +255,8 @@ const ANGLE_STEPS: Step[] = [
   {
     title: '着地',
     text: (n) => `最後は着地です。${n.thrDown}と、ゆっくり降下します。地面に静かに降りて、1 秒間止まりましょう。`,
-    tip: () => '地面に近づいたら降下速度を落とすと、ふんわり着地できます。',
-    check: (h, s, dt) => {
-      const q = h.quad;
-      const still = q.grounded && q.vel.length() < 0.5 && h.input.sticks.throttle < 0.2;
-      s.hold = still ? s.hold + dt : 0;
-      return s.hold;
-    },
+    tip: () => '地面に近づいたら降下速度を落とすと、ふんわり着地できます。止まっていれば、スロットルが残っていてもクリアです。',
+    check: (h, s, dt) => landed(h, s, dt, 30),
   },
   {
     title: 'アングル編 完了！',
@@ -323,12 +335,7 @@ const ACRO_STEPS: Step[] = [
     title: 'アクロで着地',
     text: (n) => `機体を水平に保ったまま降下して（${n.thrDown}）、地面に静かに降りて 1 秒間止まりましょう。`,
     tip: () => '降下中も傾きの修正は続けます。地面の近くでは降下速度を落として、水平のまま接地します。',
-    check: (h, s, dt) => {
-      const q = h.quad;
-      const still = q.grounded && q.vel.length() < 0.5 && h.input.sticks.throttle < 0.2 && tilt(q) < (20 * Math.PI) / 180;
-      s.hold = still ? s.hold + dt : 0;
-      return s.hold;
-    },
+    check: (h, s, dt) => landed(h, s, dt, 20),
   },
   {
     title: 'アクロ編 完了！',
@@ -603,6 +610,22 @@ export class Tutorial {
     this.panel.classList.remove('done');
   }
 
+  /** What keeps the pilot from flying right now (and what to do), or '' when nothing does. */
+  private blocker(n: Names): string {
+    const q = this.h.quad;
+    const s = this.h.input.sticks;
+    if (this.h.turtleActive()) return `↻ タートルモード中：${n.pitch}・${n.roll}で起こしたい方向へ操作すると起き上がります。起き上がったら、スロットルを 0 にしてスティックを離すと再びアームします。`;
+    // tipped over on the ground (whether or not it has been flagged as a crash yet)
+    if (q.grounded && tilt(q) > (25 * Math.PI) / 180) {
+      return `⚠ 機体が倒れています。${n.turtle} でタートルモードにして起こすか、${n.reset} でやり直してください。`;
+    }
+    if (q.crashed) return '⚠ 墜落しました。止まるまで待つと、再びアームできます。';
+    if (q.armed) return '';
+    if (s.throttle >= 0.05) return `⚠ まずスロットルを 0 に戻してください（${n.thrDown}）。安全のため、スロットルを下げるまでモーターが回りません。`;
+    if (Math.max(Math.abs(s.roll), Math.abs(s.pitch), Math.abs(s.yaw)) >= 0.2) return '⚠ スティックを中央に戻すとアームします（倒したままだと、アームした瞬間に機体が傾くため）。';
+    return '';
+  }
+
   /** Call every frame while the simulation runs. */
   update(dt: number, running: boolean): void {
     if (this.offering) this.renderWelcome();
@@ -611,9 +634,9 @@ export class Tutorial {
     if (n.device !== this.lastSource) this.render();
     const st = this.step;
     // Safety interlock: after a reset the motors stay off until the throttle is lowered.
-    const needLow = !st.info && !this.h.quad.armed && !this.h.quad.crashed && this.h.input.sticks.throttle >= 0.05;
-    this.warnEl.classList.toggle('hidden', !needLow);
-    if (needLow) this.warnEl.textContent = `⚠ まずスロットルを 0 に戻してください（${n.thrDown}）。安全のため、リセット直後はスロットルを下げるまでモーターが回りません。`;
+    const warn = st.info ? '' : this.blocker(n);
+    this.warnEl.classList.toggle('hidden', !warn);
+    if (warn) this.warnEl.textContent = warn;
     if (!running || st.info || !st.check) return;
     if (this.doneAt >= 0) {
       if (performance.now() - this.doneAt > 1300) this.goto(this.index + 1);
