@@ -1,3 +1,4 @@
+import { COURSES, DEFAULT_COURSE_ID } from './courses';
 import type { RateAxis } from './rates';
 import type { StabMode } from './stabilizer';
 import { defaultFc, type FcSettings } from './fc';
@@ -83,6 +84,8 @@ export interface InputProfile {
 }
 
 export interface Settings {
+  /** selected course (see courses.ts); its elevation sets the air density */
+  courseId: string;
   input: {
     source: 'auto' | 'keyboard';
     /** -1 = first connected gamepad */
@@ -110,8 +113,6 @@ export interface Settings {
     maxAngle: number;
     /** acro trainer angle limit (deg), Betaflight acro_trainer_angle_limit */
     trainerLimit: number;
-    /** take-off site elevation above sea level (m): air density for thrust and drag */
-    elevation: number;
     showSticks: boolean;
   };
   graphics: {
@@ -253,6 +254,7 @@ export function defaultProfileFor(pad: { mapping: string }): InputProfile {
 
 export function defaultSettings(): Settings {
   return {
+    courseId: DEFAULT_COURSE_ID,
     input: {
       source: 'auto',
       gamepadIndex: -1,
@@ -281,7 +283,6 @@ export function defaultSettings(): Settings {
       turbulence: 0.5,
       maxAngle: 55,
       trainerLimit: 20,
-      elevation: 0,
       showSticks: false,
     },
     graphics: {
@@ -391,6 +392,7 @@ export function loadSettings(): Settings {
       mergeInto(s as unknown as Record<string, unknown>, parsed);
       migrateThrottle(s, parsed);
       if (!['off', 'normal', 'strong'].includes(s.video.stabilizer)) s.video.stabilizer = 'off';
+      if (!COURSES.some((c) => c.id === s.courseId)) s.courseId = DEFAULT_COURSE_ID;
       if (s.osd.speedUnit !== 'kmh' && s.osd.speedUnit !== 'ms') s.osd.speedUnit = 'kmh';
       migrateThrottleLimit(s);
       if (!FLIGHT_MODES.includes(s.sim.mode)) s.sim.mode = 'angle';

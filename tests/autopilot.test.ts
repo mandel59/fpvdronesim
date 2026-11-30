@@ -4,15 +4,17 @@ import { Autopilot } from '../src/autopilot';
 import { CollisionWorld } from '../src/collision';
 import { Quad } from '../src/quad';
 import { RaceTracker } from '../src/race';
-import { addGateColliders, buildGates, START } from '../src/track';
+import { COURSES } from '../src/courses';
+import { addGateColliders, buildGates, courseStart } from '../src/track';
 
 const DT = 0.001;
 
-function flyDemo(seconds: number, battery = false, vbatSagComp = 0) {
-  const gates = buildGates();
+function flyDemo(seconds: number, battery = false, vbatSagComp = 0, course = COURSES[0]) {
+  const gates = buildGates(course);
+  const START = courseStart(course);
   const world = new CollisionWorld();
   addGateColliders(world, gates);
-  const quad = new Quad({ turbulence: 0.5, battery, crash: true, crashSpeed: 9, vbatSagComp });
+  const quad = new Quad({ turbulence: 0.5, battery, crash: true, crashSpeed: 9, vbatSagComp, elevation: course.elevation });
   quad.reset(START.pos, START.yaw);
   quad.armed = true;
   const race = new RaceTracker(gates);
@@ -38,8 +40,8 @@ function flyDemo(seconds: number, battery = false, vbatSagComp = 0) {
 }
 
 describe('autopilot demo', () => {
-  it('flies multiple laps through every gate without crashing', () => {
-    const r = flyDemo(90);
+  it.each(COURSES.map((c) => [c.id, c] as const))('flies multiple laps through every gate without crashing (%s)', (_id, course) => {
+    const r = flyDemo(90, false, 0, course);
     console.log('laps', r.race.laps.map((l) => l.toFixed(2)), 'gates', r.gatesPassed, 'hard hits', r.hardHits);
     expect(r.quad.crashed).toBe(false);
     expect(r.hardHits).toBe(0);

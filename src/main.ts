@@ -9,7 +9,9 @@ import { InputManager } from './input';
 import { Quad } from './quad';
 import { CameraStabilizer, stabFovScale } from './stabilizer';
 import { ChaseHeading } from './chaseCam';
+import { courseById } from './courses';
 import { RaceTracker } from './race';
+import { BestLaps } from './records';
 import { fcThrottle, fcThrottleInverse } from './fc';
 import { FLIGHT_MODES, loadSettings, saveSettings, STD_BUTTON_NAMES, type ButtonAction, type FlightMode, type ViewMode } from './settings';
 import { Tutorial } from './tutorial';
@@ -18,7 +20,6 @@ import { buildWorld, highlightGates, updateWorld } from './world';
 
 const PHYSICS_DT = 1 / 1000;
 const MAX_FRAME_DT = 0.05;
-const BEST_KEY = 'fpvdronesim.bestLap';
 const VIEWS: ViewMode[] = ['fpv', 'chase', 'los'];
 
 const settings = loadSettings();
@@ -29,7 +30,10 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 document.getElementById('app')!.append(renderer.domElement);
 const scene = new THREE.Scene();
-const world = buildWorld(scene, renderer);
+// the course decides the world, gates, start, pilot spot and elevation (air density)
+const course = courseById(settings.courseId);
+const world = buildWorld(scene, renderer, course);
+const bestLaps = new BestLaps(localStorage);
 
 const quad = new Quad();
 const model = createDroneModel(quad.arm);
@@ -51,7 +55,7 @@ scene.add(extCam);
 
 const input = new InputManager(settings);
 const race = new RaceTracker(world.gates);
-race.best = Number(localStorage.getItem(BEST_KEY)) || Infinity;
+race.best = bestLaps.get(course.id);
 const hud = new Hud(document.getElementById('hud') as HTMLCanvasElement);
 const audio = new MotorAudio();
 const camPos = new THREE.Vector3();
@@ -85,7 +89,7 @@ function resetDrone(): void {
 }
 
 function applySettings(): void {
-  quad.configure({ ...settings.quad, ...settings.sim, vbatSagComp: settings.fc.vbatSagComp });
+  quad.configure({ ...settings.quad, ...settings.sim, vbatSagComp: settings.fc.vbatSagComp, elevation: course.elevation });
   const ov = tutorial.overrides;
   if (ov) quad.configure(ov);
   fpvMount.rotation.set(THREE.MathUtils.degToRad(settings.quad.cameraTilt), 0, 0);
@@ -267,7 +271,7 @@ function stepPhysics(dt: number): void {
         if (demo.active) showFlash(`DEMO LAP ${fmtTime(ev.time)}`);
         else {
           showFlash(`LAP ${fmtTime(ev.time)}${ev.best ? '  BEST!' : ''}`);
-          if (ev.best) localStorage.setItem(BEST_KEY, String(ev.time));
+          if (ev.best) bestLaps.submit(course.id, ev.time);
         }
       }
     }

@@ -2,9 +2,11 @@ import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { boxCollider, CollisionWorld, cylCollider, sphereCollider } from './collision';
 import type { Gate } from './race';
-import { addGateColliders, BAR, buildGates, GATE_H, gateParts, START, TRACK } from './track';
+import type { Course } from './courses';
+import { addGateColliders, BAR, buildGates, courseStart, GATE_H, gateParts } from './track';
 
 export interface World {
+  course: Course;
   collision: CollisionWorld;
   gates: Gate[];
   gateMeshes: THREE.MeshStandardMaterial[];
@@ -60,7 +62,12 @@ function distToSegment(px: number, pz: number, ax: number, az: number, bx: numbe
   return Math.hypot(px - (ax + dx * t), pz - (az + dz * t));
 }
 
-export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): World {
+/**
+ * Builds the scene for a course: shared ground / sky / light, the course (start pad, gates, cones)
+ * and its scenery set (only "meadow" so far: buildings, containers, a bando frame and trees that keep
+ * clear of the course line).
+ */
+export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, course: Course): World {
   const collision = new CollisionWorld();
   const rnd = mulberry32(1234);
 
@@ -107,7 +114,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): W
   scene.add(ground);
 
   // start pad
-  const start = { pos: START.pos.clone(), yaw: START.yaw };
+  const start = courseStart(course);
   const pad = new THREE.Mesh(
     new THREE.CylinderGeometry(1.5, 1.5, 0.01, 32),
     new THREE.MeshLambertMaterial({ color: 0x333338 }),
@@ -121,11 +128,11 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): W
   scene.add(padMark);
 
   // ---------------- gates
-  const gates = buildGates();
+  const gates = buildGates(course);
   addGateColliders(collision, gates);
   const gateMeshes: THREE.MeshStandardMaterial[] = [];
   const postMat = new THREE.MeshStandardMaterial({ color: 0x555a60, roughness: 0.6, metalness: 0.4 });
-  const n = TRACK.length;
+  const n = course.gates.length;
   gates.forEach((g, i) => {
     const mat = new THREE.MeshStandardMaterial({ color: i === 0 ? 0xffffff : 0xff6a00, roughness: 0.5, emissive: 0x000000 });
     gateMeshes.push(mat);
@@ -143,7 +150,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): W
     grp.add(plate);
     scene.add(grp);
   });
-  // ---------------- buildings & structures
+  // ---------------- scenery: buildings & structures (meadow)
   const concrete = new THREE.MeshStandardMaterial({ color: 0x9a9a94, roughness: 0.9 });
   const addBox = (x: number, y0: number, z: number, w: number, h: number, d: number, yaw: number, mat: THREE.Material) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
@@ -178,7 +185,8 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): W
   const trunks: THREE.Matrix4[] = [];
   const crowns: THREE.Matrix4[] = [];
   const crownColors: THREE.Color[] = [];
-  const pts = TRACK.map(([x, z]) => [x, z]);
+  // course line on the ground plan: trees and cones follow it
+  const pts = course.gates.map((g) => [g.x, g.z]);
   const obstacles = [
     [-60, -55, 22],
     [130, -30, 12],
@@ -256,7 +264,8 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer): W
     }
   }
 
-  return { collision, gates, gateMeshes, start, pilot: new THREE.Vector3(-3, 1.7, 9), sun, sky, sunDir };
+  const pilot = new THREE.Vector3(course.pilot.x, course.pilot.y, course.pilot.z);
+  return { course, collision, gates, gateMeshes, start, pilot, sun, sky, sunDir };
 }
 
 function numberSprite(num: number): THREE.Sprite {

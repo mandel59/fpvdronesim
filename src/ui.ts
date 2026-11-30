@@ -1,3 +1,4 @@
+import { courseById } from './courses';
 import type { InputManager } from './input';
 import { actualRate } from './rates';
 import { fcThrottle, fcThrottleInverse, thrMidForMixer, type ThrottleLimitType } from './fc';
@@ -1082,10 +1083,12 @@ export class SettingsUI {
       this.slider('クラッシュ速度', 2, 25, 0.5, () => m.crashSpeed, (v) => (m.crashSpeed = v), (v) => `${v} m/s`, () => this.D.sim.crashSpeed),
       this.checkbox('バッテリー消耗・電圧降下', () => m.battery, (v) => (m.battery = v), () => this.D.sim.battery),
       this.slider('乱気流', 0, 2, 0.05, () => m.turbulence, (v) => (m.turbulence = v), (v) => v.toFixed(2), () => this.D.sim.turbulence),
-      this.slider('離陸地点の標高', 0, 4000, 50, () => m.elevation, (v) => (m.elevation = v), (v) => `${v} m`, () => this.D.sim.elevation),
       el('p', {
         className: 'hint',
-        textContent: '標高が高いほど空気が薄くなり（国際標準大気）、推力・空気抵抗・消費電流が減ります。高度 2,000 m で空気の密度は海面の約 8 割です。',
+        textContent: (() => {
+          const c = courseById(this.s.courseId);
+          return `コース：${c.name}（標高 ${c.elevation} m）。空気の密度は標高と飛行高度で決まり（国際標準大気）、推力・空気抵抗・消費電流が変わります。`;
+        })(),
       }),
       el('h3', { textContent: 'サウンド' }),
       this.checkbox('モーター音', () => this.s.audio.enabled, (v) => (this.s.audio.enabled = v), () => this.D.audio.enabled),

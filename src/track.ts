@@ -1,38 +1,33 @@
 import { Vector3 } from 'three';
 import { boxCollider, type CollisionWorld } from './collision';
+import type { Course } from './courses';
 import { makeGate, type Gate } from './race';
 
-/** Race course definition (DOM-free so it can be used in tests). */
+/** Gate geometry and course -> gates / start (DOM-free so it can be used in tests). */
 
 export const GATE_W = 1.8;
 export const GATE_H = 1.8;
 export const BAR = 0.12;
 
-/** [x, z, elevation of opening bottom] */
-export const TRACK: [number, number, number][] = [
-  [0, -30, 0.3],
-  [22, -62, 0.3],
-  [58, -74, 4],
-  [92, -50, 0.3],
-  [96, -12, 0.3],
-  [70, 18, 7],
-  [32, 34, 0.3],
-  [2, 40, 2],
-  [-28, 22, 0.3],
-  [-22, -4, 0.3],
-];
-
-export const START = { pos: new Vector3(0, 0.04, 6), yaw: 0 };
+/** Height of the quad's origin when resting on the start pad. */
+const START_HEIGHT = 0.04;
 
 /** Gates oriented along the course tangent (flown toward their local -Z). */
-export function buildGates(): Gate[] {
-  const n = TRACK.length;
-  return TRACK.map(([x, z, elev], i) => {
-    const [px, pz] = TRACK[(i - 1 + n) % n];
-    const [nx, nz] = TRACK[(i + 1) % n];
-    const yaw = Math.atan2(-(nx - px), -(nz - pz));
-    return makeGate(new Vector3(x, elev + GATE_H / 2 + BAR, z), yaw, GATE_W, GATE_H);
+export function buildGates(course: Course): Gate[] {
+  const specs = course.gates;
+  const n = specs.length;
+  return specs.map(({ x, z, bottom }, i) => {
+    const prev = specs[(i - 1 + n) % n];
+    const next = specs[(i + 1) % n];
+    const yaw = Math.atan2(-(next.x - prev.x), -(next.z - prev.z));
+    return makeGate(new Vector3(x, bottom + GATE_H / 2 + BAR, z), yaw, GATE_W, GATE_H);
   });
+}
+
+/** Take-off position (on the pad) and heading of a course. */
+export function courseStart(course: Course): { pos: Vector3; yaw: number } {
+  const { x, z, yaw } = course.start;
+  return { pos: new Vector3(x, START_HEIGHT, z), yaw };
 }
 
 /** A box part of a gate, in gate-local coordinates (center + size). */
