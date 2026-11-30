@@ -283,8 +283,10 @@ export class Hud {
     } else if (h.needThrottleDown) {
       this.text('スロットルを下げるとアーム', W / 2, H / 2 - 50 * k, 'center', 22, blink ? '#fc6' : '#fff');
     }
-    if (h.sticks) this.drawSticks(h.sticks, W / 2, H - pad - 70 * k);
-    if (h.banner) this.text(h.banner, W / 2, H - pad - line * 1.6, 'center', 15, blink ? '#9ef' : '#fff');
+    // high enough that the labels stay clear of the hint bar at the bottom of the page
+    if (h.sticks) this.drawSticks(h.sticks, W / 2, H - pad - 100 * k);
+    // persistent notice (e.g. the demo): under the lap timer at the top, clear of the stick overlay
+    if (h.banner) this.text(h.banner, W / 2, pad + line * 3.2, 'center', 15, blink ? '#9ef' : '#fff');
     if (h.soundHint) this.text('クリックまたはキー入力でサウンド開始', W / 2, H - pad - line * 2, 'center', 14, '#ccc');
     if (h.paused) this.text('PAUSED', W / 2, H / 2 + 60 * k, 'center', 32, '#9ef');
     if (h.flash && h.flashAge < 2.5) {

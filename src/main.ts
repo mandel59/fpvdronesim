@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import './style.css';
 import { rateSetpoint } from './controller';
+import { stickForRate } from './rates';
 import { MotorAudio } from './audio';
 import { DemoMode } from './demo';
 import { createDroneModel } from './droneModel';
@@ -366,6 +367,22 @@ function updateHint(): void {
   if (hintEl.textContent !== text) hintEl.textContent = text;
 }
 
+/**
+ * What the autopilot "does with the sticks": its rate setpoint mapped back through the pilot's rates
+ * (as in acro) and its throttle back through the FC throttle curve, so the overlay shows the inputs
+ * a pilot would make to fly the same line.
+ */
+const _demoSticks = { throttle: 0, yaw: 0, pitch: 0, roll: 0 };
+function demoSticks(): typeof _demoSticks {
+  const DEG = 180 / Math.PI;
+  // rate setpoint is body (x, y, z) = (-pitch, -yaw, -roll) in rad/s
+  _demoSticks.pitch = stickForRate(-rateSp.x * DEG, settings.rates.pitch);
+  _demoSticks.yaw = stickForRate(-rateSp.y * DEG, settings.rates.yaw);
+  _demoSticks.roll = stickForRate(-rateSp.z * DEG, settings.rates.roll);
+  _demoSticks.throttle = fcThrottleInverse(demo.throttle, settings.fc);
+  return _demoSticks;
+}
+
 function demoBanner(): string {
   const pad = input.source === 'gamepad' ? input.getGamepad() : null;
   if (!pad) return '自動操縦デモ — 矢印 / W・S / A・D キーで操縦を引き継ぎ ・ G で終了 ・ C で視点切替';
@@ -515,7 +532,7 @@ function frame(now: number): void {
     inputSource: input.source === 'gamepad' ? 'PAD' : 'KEY',
     fps,
     soundHint: settings.audio.enabled && !audio.started,
-    sticks: !demo.active && (tutorial.active || settings.sim.showSticks) ? input.sticks : null,
+    sticks: tutorial.active || settings.sim.showSticks ? (demo.active ? demoSticks() : input.sticks) : null,
     banner: demo.active ? demoBanner() : '',
   });
 }

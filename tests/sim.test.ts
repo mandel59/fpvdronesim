@@ -2,7 +2,7 @@ import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
 import { boxCollider, CollisionWorld } from '../src/collision';
 import { Quad, invThrustCurve, thrustCurve } from '../src/quad';
-import { actualRate } from '../src/rates';
+import { actualRate, stickForRate } from '../src/rates';
 import { makeGate, RaceTracker } from '../src/race';
 
 const DT = 0.001;
@@ -28,6 +28,11 @@ describe('rates', () => {
   });
   it('has center sensitivity as slope at zero', () => {
     expect(actualRate(0.001, r) / 0.001).toBeCloseTo(70, 0);
+  });
+  it('inverts to a stick deflection, clamped at full stick', () => {
+    for (const s of [-0.9, -0.3, 0, 0.2, 0.75]) expect(stickForRate(actualRate(s, r), r)).toBeCloseTo(s, 6);
+    expect(stickForRate(2000, r)).toBe(1);
+    expect(stickForRate(-2000, r)).toBe(-1);
   });
 });
 

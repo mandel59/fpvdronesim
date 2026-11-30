@@ -17,3 +17,16 @@ export function actualRate(stick: number, r: RateAxis): number {
   const rate = r.center * a + Math.max(0, r.max - r.center) * bend;
   return stick < 0 ? -rate : rate;
 }
+
+/** Stick deflection (-1..1) that gives the rate (deg/s); clamps to full stick beyond the max rate. */
+export function stickForRate(rate: number, r: RateAxis): number {
+  const target = Math.abs(rate);
+  if (target >= actualRate(1, r)) return Math.sign(rate);
+  let lo = 0, hi = 1; // actualRate is monotonic in the stick
+  for (let i = 0; i < 30; i++) {
+    const m = (lo + hi) / 2;
+    if (actualRate(m, r) < target) lo = m;
+    else hi = m;
+  }
+  return Math.sign(rate) * hi;
+}
