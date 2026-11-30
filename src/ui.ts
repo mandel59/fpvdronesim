@@ -5,6 +5,7 @@ import {
   CHANNELS,
   defaultSettings,
   INPUT_PRESETS,
+  assignButton,
   saveSettings,
   STD_BUTTON_NAMES,
   type ButtonAction,
@@ -15,6 +16,7 @@ import {
 } from './settings';
 
 const ACTION_LABEL: Record<ButtonAction, string> = {
+  next: '次へ / 決定',
   reset: 'リセット',
   mode: 'フライトモード切替',
   view: '視点切替',
@@ -390,9 +392,13 @@ export class SettingsUI {
     if (d.kind === 'button') {
       const i = pad.buttons.findIndex((b, k) => (b.pressed || b.value > 0.5) && !d.startButtons[k]);
       if (i >= 0) {
+        let msg = `Button ${i} を割り当てました。`;
         if (d.target === 'trigger') p.triggerButton = i;
-        else if (d.target) p.buttons[d.target] = i;
-        this.statusEl.textContent = `Button ${i} を割り当てました。`;
+        else if (d.target) {
+          const removed = assignButton(p.buttons, d.target, i);
+          if (removed.length) msg += `（「${removed.map((a) => ACTION_LABEL[a]).join('」「')}」から外しました）`;
+        }
+        this.statusEl.textContent = msg;
         this.finishDetect();
         this.refreshAll();
         this.changed();
@@ -549,7 +555,7 @@ export class SettingsUI {
       el('p', {
         className: 'hint',
         textContent:
-          'ゲームパッド（標準配置）: 左スティック = スロットル（上に倒した量）/ヨー、右スティック = ピッチ/ロール。A リセット、B モード切替、X チュートリアル、Y 視点、Start 設定、Back 一時停止。スロットル方式は「操作」タブでトリガー（RT）や全範囲にも変更できます。' +
+          'ゲームパッド（標準配置）: 左スティック = スロットル（上に倒した量）/ヨー、右スティック = ピッチ/ロール。A 次へ/決定、B リセット、X モード切替、Y 視点、RB 一時停止、Start 設定、Back チュートリアル。1 つのボタンには 1 つの役割だけが割り当たります。スロットル方式は「操作」タブでトリガー（RT）や全範囲にも変更できます。' +
           'RC 送信機は USB ジョイスティックモード (EdgeTX: USB → Joystick) で接続し、「検出」で各スティックを割り当ててください。リセットからスロットルを下げるとアームされます。番号付きゲートを順番に通過し、緑に光るのが次のゲートです。',
       }),
     ]);

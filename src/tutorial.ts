@@ -54,11 +54,11 @@ function names(input: InputManager): Names {
     yaw: '左スティックの左右',
     pitch: '右スティックの上下',
     roll: '右スティックの左右',
-    next: `${btn(p.buttons.reset, 'Enter')}${p.buttons.reset >= 0 ? ' / Enter' : ''}`,
+    next: p.buttons.next >= 0 ? `${btn(p.buttons.next, '')} / Enter` : 'Enter',
     reset: btn(p.buttons.reset, 'R キー'),
     mode: btn(p.buttons.mode, 'M キー'),
     tutorial: btn(p.buttons.tutorial, 'T キー'),
-    cancel: p.buttons.mode >= 0 ? `${btn(p.buttons.mode, '')} / Esc` : 'Esc',
+    cancel: p.buttons.menu >= 0 ? `${btn(p.buttons.menu, '')} / Esc` : 'Esc',
   };
   if (p.throttleMode === 'trigger') {
     return { device: 'ゲームパッド', thrUp: 'RT（右トリガー）を押し込む', thrHold: 'RT の押し込み量を細かく調整する', thrDown: 'RT をゆっくり離す', ...common };
@@ -185,7 +185,7 @@ const STEPS: Step[] = [
     reset: true,
     mode: 'angle',
     text: (n) => `正面にある緑に光るゲート（1 番）をくぐりましょう。離陸したら、${n.yaw}で向きを合わせて、${n.pitch}で前進します。`,
-    tip: () => 'ゲートの高さ（地面から 0.5〜2 m 程度）まで高度を下げてから近づくと通りやすいです。ぶつかったら R / リセットでやり直せます。',
+    tip: (n) => `ゲートの高さ（地面から 0.5〜2 m 程度）まで高度を下げてから近づくと通りやすいです。ぶつかったら ${n.reset} でやり直せます。`,
     check: (h, s) => {
       if (h.race.started) return 1;
       const g = h.race.gates[0];
@@ -388,12 +388,12 @@ export class Tutorial {
   /** Returns true when the tutorial consumed the action. */
   handleAction(a: Action): boolean {
     if (this.offering) {
-      if (a === 'next' || a === 'reset' || a === 'tutorial') this.start();
-      else if (a === 'menu' || a === 'mode') this.dismissOffer();
+      if (a === 'next' || a === 'tutorial') this.start();
+      else if (a === 'menu') this.dismissOffer();
       return true;
     }
     if (!this.active) return false;
-    if (a === 'next' || (a === 'reset' && this.step.info)) {
+    if (a === 'next') {
       this.next();
       return true;
     }

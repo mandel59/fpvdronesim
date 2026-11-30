@@ -13,8 +13,27 @@ export const CHANNELS: Channel[] = ['throttle', 'yaw', 'pitch', 'roll'];
  */
 export type ThrottleMode = 'absolute' | 'spring' | 'trigger';
 
-export type ButtonAction = 'reset' | 'mode' | 'view' | 'menu' | 'pause' | 'mute' | 'tutorial';
-export const BUTTON_ACTIONS: ButtonAction[] = ['reset', 'mode', 'view', 'menu', 'pause', 'mute', 'tutorial'];
+/** 'next' = confirm / advance (dialogs, tutorial). Each physical button should map to at most one action. */
+export type ButtonAction = 'next' | 'reset' | 'mode' | 'view' | 'menu' | 'pause' | 'mute' | 'tutorial';
+export const BUTTON_ACTIONS: ButtonAction[] = ['next', 'reset', 'mode', 'view', 'menu', 'pause', 'mute', 'tutorial'];
+
+/**
+ * Assigns `button` to `action` and unassigns it from any other action.
+ * Returns the actions that lost the button.
+ */
+export function assignButton(buttons: Record<ButtonAction, number>, action: ButtonAction, button: number): ButtonAction[] {
+  const removed: ButtonAction[] = [];
+  if (button >= 0) {
+    for (const a of BUTTON_ACTIONS) {
+      if (a !== action && buttons[a] === button) {
+        buttons[a] = -1;
+        removed.push(a);
+      }
+    }
+  }
+  buttons[action] = button;
+  return removed;
+}
 
 /** Button names in the W3C standard gamepad mapping (Xbox layout). */
 export const STD_BUTTON_NAMES: Record<number, string> = {
@@ -96,7 +115,22 @@ export interface InputPreset {
   profile: () => InputProfile;
 }
 
-const NO_BUTTONS: Record<ButtonAction, number> = { reset: -1, mode: -1, view: -1, menu: -1, pause: -1, mute: -1, tutorial: -1 };
+const NO_BUTTONS: Record<ButtonAction, number> = { next: -1, reset: -1, mode: -1, view: -1, menu: -1, pause: -1, mute: -1, tutorial: -1 };
+
+/** Default buttons for the W3C "standard" mapping (Xbox names). */
+const STANDARD_BUTTONS: Record<ButtonAction, number> = {
+  next: 0, // A
+  reset: 1, // B
+  mode: 2, // X
+  view: 3, // Y
+  pause: 5, // RB
+  tutorial: 8, // Back
+  menu: 9, // Start
+  mute: -1,
+};
+
+/** Defaults shipped by earlier versions (A = reset ...), migrated on load. */
+const LEGACY_STANDARD_BUTTONS: Partial<Record<ButtonAction, number>> = { reset: 0, mode: 1, view: 3, menu: 9, pause: 8 };
 
 export const INPUT_PRESETS: Record<string, InputPreset> = {
   gamepad: {
@@ -113,8 +147,7 @@ export const INPUT_PRESETS: Record<string, InputPreset> = {
       calibMin: [],
       calibMax: [],
       deadband: 0.08,
-      // W3C "standard" mapping: A, B, Y, Start, Back, X
-      buttons: { reset: 0, mode: 1, view: 3, menu: 9, pause: 8, mute: -1, tutorial: 2 },
+      buttons: { ...STANDARD_BUTTONS },
       rumble: true,
     }),
   },
@@ -214,6 +247,24 @@ function mergeInto(target: Record<string, unknown>, src: unknown): void {
   }
 }
 
+/** Rebuilds a stored controller profile on top of current defaults, migrating old button layouts. */
+export function profileFromSaved(id: string, saved: unknown): InputProfile {
+  // Chrome/Edge ids of standard-mapping pads contain "STANDARD GAMEPAD"; use matching defaults so new fields get sensible values
+  const base = /STANDARD GAMEPAD/i.test(id) ? INPUT_PRESETS.gamepad.profile() : INPUT_PRESETS.transmitter.profile();
+  mergeInto(base as unknown as Record<string, unknown>, saved);
+  const btns = (saved as { buttons?: Record<string, unknown> } | null)?.buttons ?? {};
+  const legacy = Object.entries(LEGACY_STANDARD_BUTTONS).every(([a, b]) => btns[a] === b);
+  if (legacy) {
+    // untouched old defaults: switch to the new layout (A = next, B = reset, ...)
+    base.buttons = { ...STANDARD_BUTTONS };
+  } else if (!('next' in btns)) {
+    // customized profile from before "next" existed: don't steal a button already in use
+    const inUse = BUTTON_ACTIONS.some((a) => a !== 'next' && base.buttons[a] === base.buttons.next);
+    if (inUse) base.buttons.next = -1;
+  }
+  return base;
+}
+
 export function loadSettings(): Settings {
   const s = defaultSettings();
   try {
@@ -224,12 +275,7 @@ export function loadSettings(): Settings {
       // profiles are a dynamic map: merge each one onto a full default profile
       const profiles = parsed?.input?.profiles;
       if (profiles && typeof profiles === 'object') {
-        for (const [id, p] of Object.entries(profiles)) {
-          // Chrome/Edge ids of standard-mapping pads contain "STANDARD GAMEPAD"; use matching defaults so new fields get sensible values
-          const base = /STANDARD GAMEPAD/i.test(id) ? INPUT_PRESETS.gamepad.profile() : INPUT_PRESETS.transmitter.profile();
-          mergeInto(base as unknown as Record<string, unknown>, p);
-          s.input.profiles[id] = base;
-        }
+        for (const [id, p] of Object.entries(profiles)) s.input.profiles[id] = profileFromSaved(id, p);
       }
     }
   } catch {

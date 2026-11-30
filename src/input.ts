@@ -1,7 +1,7 @@
 import type { Sticks } from './controller';
 import { BUTTON_ACTIONS, CHANNELS, defaultProfileFor, saveSettings, type ButtonAction, type Channel, type InputProfile, type Settings } from './settings';
 
-export type Action = ButtonAction | 'next';
+export type Action = ButtonAction;
 
 const KEY_ACTIONS: Record<string, Action> = {
   KeyR: 'reset',
