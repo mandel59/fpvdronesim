@@ -338,6 +338,7 @@ export class SettingsUI {
       ['機体', this.buildQuad()],
       ['シミュレーション', this.buildSim()],
       ['映像', this.buildVideo()],
+      ['画面表示', this.buildOsd()],
       ['ヘルプ', this.buildHelp()],
     ];
     const bar = el('div', { className: 'tabs' });
@@ -1016,7 +1017,17 @@ export class SettingsUI {
         className: 'hint',
         textContent: 'ホライズンロックとも呼ばれます。機体がロールしても地平線を水平に保ちます（見やすい反面、機体の傾きが映像から分からなくなります）。',
       }),
-      el('h3', { textContent: '画面表示' }),
+      el('h3', { textContent: 'グラフィック' }),
+      this.checkbox('影', () => gr.shadows, (x) => (gr.shadows = x), () => this.D.graphics.shadows),
+      this.slider('解像度スケール', 0.5, 2, 0.25, () => gr.pixelRatio, (x) => (gr.pixelRatio = x), (x) => `×${x}`, () => this.D.graphics.pixelRatio),
+    ]);
+  }
+
+  /** On-screen display: OSD elements (Betaflight / DJI style) and practice overlays. */
+  private buildOsd(): HTMLElement {
+    const m = this.s.sim;
+    return el('div', {}, [
+      el('h3', { textContent: 'OSD（計器）' }),
       this.checkbox('人工水平儀', () => this.s.osd.horizon, (x) => (this.s.osd.horizon = x), () => this.D.osd.horizon),
       el('p', {
         className: 'hint',
@@ -1041,10 +1052,8 @@ export class SettingsUI {
         (x) => (this.s.osd.speedUnit = x),
         () => this.D.osd.speedUnit,
       ),
+      el('h3', { textContent: '練習用' }),
       this.checkbox('スティック位置を表示', () => m.showSticks, (x) => (m.showSticks = x), () => this.D.sim.showSticks),
-      el('h3', { textContent: 'グラフィック' }),
-      this.checkbox('影', () => gr.shadows, (x) => (gr.shadows = x), () => this.D.graphics.shadows),
-      this.slider('解像度スケール', 0.5, 2, 0.25, () => gr.pixelRatio, (x) => (gr.pixelRatio = x), (x) => `×${x}`, () => this.D.graphics.pixelRatio),
     ]);
   }
 
