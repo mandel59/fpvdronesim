@@ -121,10 +121,11 @@ export class Hud {
     const cx = W / 2, cy = H / 2;
     const halfW = Math.min(W * 0.23, H * 0.42);
     const halfH = Math.min(H * 0.19, halfW * 0.8);
-    const outline = (draw: () => void, width: number, color: string) => {
+    /** draws twice: a dark outline (so it reads on bright sky) then the colour */
+    const outline = (draw: () => void, width: number, color: string, border = 3 * k) => {
       g.lineCap = 'round';
       g.strokeStyle = 'rgba(0,0,0,0.85)';
-      g.lineWidth = width + 3 * k;
+      g.lineWidth = width + border;
       draw();
       g.strokeStyle = color;
       g.lineWidth = width;
@@ -161,14 +162,11 @@ export class Hud {
 
     if (h.horizon) {
       const { roll, pitch } = h.horizon;
-      // nose up -> horizon moves down; clipped to the box like the analog element
+      // nose up -> horizon moves down; the centre stops at the box edge like the analog element.
+      // The line itself is not clipped: cut-off ends read as if something were in front of it.
       const dy = Math.max(-1, Math.min(1, pitch / AHI_MAX_PITCH)) * halfH;
       const len = halfW * 0.6;
       const c = Math.cos(roll), s = Math.sin(roll);
-      g.save();
-      g.beginPath();
-      g.rect(cx - halfW + 4 * k, cy - halfH - 2 * k, 2 * (halfW - 4 * k), 2 * (halfH + 2 * k));
-      g.clip();
       const dash = len / 4.5;
       outline(
         () => {
@@ -184,8 +182,8 @@ export class Hud {
         },
         2.5 * k,
         '#fff',
+        5 * k,
       );
-      g.restore();
     }
   }
 
