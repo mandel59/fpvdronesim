@@ -96,6 +96,8 @@ interface StepState {
   /** heading change while flying along, left (+) and right, for the turn steps (rad) */
   leftTurn: number;
   rightTurn: number;
+  /** has been up in the air since the step started or the last reset (landing needs a take-off first) */
+  airborne: boolean;
   lastHeading: number;
   hold: number;
   startDist: number;
@@ -151,10 +153,13 @@ function turnBothWays(h: TutorialHost, s: StepState, each: number, minSpeed: num
 /**
  * Landing objective: resting on the ground, still and within `maxTiltDeg` of level for 1 s. The
  * throttle position does not matter (a quad sitting still is landed), and righting it with turtle
- * mode and letting it settle counts too.
+ * mode and letting it settle counts too. It has to have flown first: sitting on the pad after a
+ * reset is not a landing.
  */
 function landed(h: TutorialHost, s: StepState, dt: number, maxTiltDeg: number): number {
   const q = h.quad;
+  if (!q.grounded && q.pos.y > 0.5) s.airborne = true;
+  if (!s.airborne) return 0; // still sitting where it was reset: take off first
   const ok = q.grounded && q.vel.length() < 0.5 && q.w.length() < 1 && tilt(q) < (maxTiltDeg * Math.PI) / 180 && !h.turtleActive();
   s.hold = ok ? s.hold + dt : 0;
   return s.hold;
@@ -255,7 +260,7 @@ const ANGLE_STEPS: Step[] = [
   {
     title: '着地',
     text: (n) => `最後は着地です。${n.thrDown}と、ゆっくり降下します。地面に静かに降りて、1 秒間止まりましょう。`,
-    tip: () => '地面に近づいたら降下速度を落とすと、ふんわり着地できます。止まっていれば、スロットルが残っていてもクリアです。',
+    tip: (n) => `地面に近づいたら降下速度を落とすと、ふんわり着地できます。止まっていれば、スロットルが残っていてもクリアです。${n.reset} でリセットしたときは、一度離陸してから着地しましょう。`,
     check: (h, s, dt) => landed(h, s, dt, 30),
   },
   {
@@ -334,7 +339,7 @@ const ACRO_STEPS: Step[] = [
   {
     title: 'アクロで着地',
     text: (n) => `機体を水平に保ったまま降下して（${n.thrDown}）、地面に静かに降りて 1 秒間止まりましょう。`,
-    tip: () => '降下中も傾きの修正は続けます。地面の近くでは降下速度を落として、水平のまま接地します。',
+    tip: (n) => `降下中も傾きの修正は続けます。地面の近くでは降下速度を落として、水平のまま接地します。${n.reset} でリセットしたときは、一度離陸してから着地しましょう。`,
     check: (h, s, dt) => landed(h, s, dt, 20),
   },
   {
@@ -367,7 +372,7 @@ export class Tutorial {
   private doneAt = -1;
   private progress = 0;
   private prevMode: FlightMode = 'angle';
-  private state: StepState = { startPos: new Vector3(), startRight: new Vector3(), yawAcc: 0, leftTurn: 0, rightTurn: 0, lastHeading: 0, hold: 0, startDist: 1 };
+  private state: StepState = { startPos: new Vector3(), startRight: new Vector3(), yawAcc: 0, leftTurn: 0, rightTurn: 0, airborne: false, lastHeading: 0, hold: 0, startDist: 1 };
 
   private panel: HTMLElement;
   private stepEl: HTMLElement;
@@ -550,6 +555,7 @@ export class Tutorial {
     s.yawAcc = 0;
     s.leftTurn = 0;
     s.rightTurn = 0;
+    s.airborne = !q.grounded && q.pos.y > 0.3; // entering the landing step mid-flight counts as flown
     s.lastHeading = heading(q);
     s.hold = 0;
     s.startDist = Math.max(1, horizDist(q.pos, this.h.race.gates[0].center));
