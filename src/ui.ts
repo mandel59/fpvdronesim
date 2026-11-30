@@ -987,7 +987,7 @@ export class SettingsUI {
     g.textAlign = 'left';
   }
 
-  /** One-click handling presets (they span the airframe, rates, FC and simulation tabs). */
+  /** One-click airframe presets: they set exactly the airframe items below them. */
   private buildPresets(): HTMLElement {
     const box = el('div');
     const current = el('span', { className: 'val wide' });
@@ -1002,8 +1002,8 @@ export class SettingsUI {
     });
     const desc = el('p', { className: 'hint pre' });
     box.append(
-      el('h3', { textContent: 'プリセット' }),
-      el('div', { className: 'row' }, [el('label', { textContent: '機体の扱いやすさ' }), ...buttons, current]),
+      el('h3', { textContent: '機体プリセット' }),
+      el('div', { className: 'row' }, [el('label', { textContent: 'プリセット' }), ...buttons, current]),
       desc,
     );
     this.live.push(() => {
@@ -1011,8 +1011,7 @@ export class SettingsUI {
       current.textContent = m ? `現在：${m.name}` : '現在：カスタム';
       buttons.forEach((b, i) => b.classList.toggle('primary', PRESETS[i] === m));
       desc.textContent =
-        PRESETS.map((p) => `${p.name}：${p.description}`).join('\n') +
-        '\n推力重量比・カメラ角度・アングル最大傾き・乱気流・レート・thr_mid / thr_expo をまとめて切り替えます（ほかの設定はそのまま）。';
+        PRESETS.map((p) => `${p.name}：${p.description}`).join('\n') + '\nこのタブの「機体」の項目だけを切り替えます。';
     });
     return box;
   }
@@ -1026,6 +1025,8 @@ export class SettingsUI {
       this.slider('推力重量比', 2, 14, 0.1, () => q.twr, (v) => (q.twr = v), (v) => v.toFixed(1), () => this.D.quad.twr),
       this.slider('モーター応答', 0.005, 0.08, 0.001, () => q.motorTau, (v) => (q.motorTau = v), (v) => `${(v * 1000).toFixed(0)} ms`, () => this.D.quad.motorTau),
       this.slider('空気抵抗', 0.3, 2.5, 0.05, () => q.dragScale, (v) => (q.dragScale = v), (v) => `×${v.toFixed(2)}`, () => this.D.quad.dragScale),
+      this.slider('カメラ角度', 0, 70, 1, () => q.cameraTilt, (v) => (q.cameraTilt = v), (v) => `${v}°`, () => this.D.quad.cameraTilt),
+      el('p', { className: 'hint', textContent: 'FPV カメラを機体に取り付ける上向きの角度です。速く飛ぶ機体ほど大きくします（前傾して飛ぶので）。' }),
     ]);
   }
 
@@ -1038,7 +1039,6 @@ export class SettingsUI {
     return el('div', {}, [
       this.select('視点', [['fpv', 'FPV'], ['chase', '追従'], ['los', '目視 (LOS)']], () => m.view, (x) => (m.view = x), () => this.D.sim.view),
       el('h3', { textContent: 'FPV カメラ' }),
-      this.slider('カメラ角度', 0, 70, 1, () => q.cameraTilt, (x) => (q.cameraTilt = x), (x) => `${x}°`, () => this.D.quad.cameraTilt),
       this.slider('視野角 (水平)', 60, 150, 1, () => q.fov, (x) => (q.fov = x), (x) => `${x}°`, () => this.D.quad.fov),
       this.select<StabMode>(
         'スタビライザー',

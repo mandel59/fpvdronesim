@@ -1,38 +1,44 @@
 import { Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { fcThrottle } from '../src/fc';
 import { applyPreset, matchingPreset, PRESETS } from '../src/presets';
 import { Quad } from '../src/quad';
 import { defaultSettings } from '../src/settings';
 
 const byId = (id: string) => PRESETS.find((p) => p.id === id)!;
 
-describe('handling presets', () => {
+describe('airframe presets', () => {
   it('the defaults are the standard preset', () => {
     expect(matchingPreset(defaultSettings())?.id).toBe('standard');
   });
 
-  it('applies in place and is recognised; editing a value makes it custom', () => {
+  it('change only the airframe settings, in place, and are recognised', () => {
     const s = defaultSettings();
-    const roll = s.rates.roll;
+    const quad = s.quad;
+    const others = JSON.stringify({ rates: s.rates, fc: s.fc, sim: s.sim, video: s.video });
     applyPreset(s, byId('beginner'));
-    expect(s.rates.roll).toBe(roll); // same object (UI controls hold it)
+    expect(s.quad).toBe(quad); // same object (UI controls hold it)
     expect(s.quad.twr).toBe(4);
+    expect(s.quad.cameraTilt).toBe(12);
+    expect(JSON.stringify({ rates: s.rates, fc: s.fc, sim: s.sim, video: s.video })).toBe(others); // nothing else touched
     expect(matchingPreset(s)?.id).toBe('beginner');
-    s.rates.roll.max += 10;
+    s.quad.mass += 0.05;
     expect(matchingPreset(s)).toBeNull();
     applyPreset(s, byId('standard'));
     expect(matchingPreset(s)?.id).toBe('standard');
   });
 
-  it('beginner: thr_mid sits at the hover of the TWR 4 quad', () => {
-    const s = defaultSettings();
-    applyPreset(s, byId('beginner'));
-    const q = new Quad({ turbulence: 0, battery: false, twr: s.quad.twr });
-    q.reset(new Vector3(0, 50, 0), 0);
-    q.armed = true;
-    for (let i = 0; i < 1500; i++) q.step(0.001, fcThrottle(s.fc.thrMid, s.fc), new Vector3(), null);
-    // within a few % of hover (the battery moves the real hover point by more than that)
-    expect(Math.abs(q.vel.y)).toBeLessThan(0.6);
+  it('beginner hovers at about 40 % throttle', () => {
+    let lo = 0, hi = 1;
+    for (let k = 0; k < 18; k++) {
+      const mid = (lo + hi) / 2;
+      const q = new Quad({ turbulence: 0, battery: false, twr: byId('beginner').values.twr });
+      q.reset(new Vector3(0, 50, 0), 0);
+      q.armed = true;
+      for (let i = 0; i < 500; i++) q.step(0.001, mid, new Vector3(), null);
+      if (q.vel.y > 0) hi = mid;
+      else lo = mid;
+    }
+    expect(lo).toBeGreaterThan(0.35);
+    expect(lo).toBeLessThan(0.45);
   });
 });
