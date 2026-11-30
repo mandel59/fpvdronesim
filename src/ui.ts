@@ -1014,6 +1014,8 @@ export class SettingsUI {
         className: 'hint',
         textContent: 'ホライズンロックとも呼ばれます。機体がロールしても地平線を水平に保ちます（見やすい反面、機体の傾きが映像から分からなくなります）。',
       }),
+      el('h3', { textContent: '画面表示' }),
+      this.checkbox('スティック位置を表示', () => m.showSticks, (x) => (m.showSticks = x), () => this.D.sim.showSticks),
       el('h3', { textContent: 'グラフィック' }),
       this.checkbox('影', () => gr.shadows, (x) => (gr.shadows = x), () => this.D.graphics.shadows),
       this.slider('解像度スケール', 0.5, 2, 0.25, () => gr.pixelRatio, (x) => (gr.pixelRatio = x), (x) => `×${x}`, () => this.D.graphics.pixelRatio),
@@ -1025,7 +1027,6 @@ export class SettingsUI {
     return el('div', {}, [
       this.select('フライトモード', [['acro', 'アクロ (Rate)'], ['angle', 'アングル (自動水平)']], () => m.mode, (v) => (m.mode = v), () => this.D.sim.mode),
       this.slider('アングル最大傾き', 20, 85, 1, () => m.maxAngle, (v) => (m.maxAngle = v), (v) => `${v}°`, () => this.D.sim.maxAngle),
-      this.checkbox('スティック位置を表示', () => m.showSticks, (v) => (m.showSticks = v), () => this.D.sim.showSticks),
       this.checkbox('クラッシュ判定', () => m.crash, (v) => (m.crash = v), () => this.D.sim.crash),
       this.slider('クラッシュ速度', 2, 25, 0.5, () => m.crashSpeed, (v) => (m.crashSpeed = v), (v) => `${v} m/s`, () => this.D.sim.crashSpeed),
       this.checkbox('バッテリー消耗・電圧降下', () => m.battery, (v) => (m.battery = v), () => this.D.sim.battery),
