@@ -18,6 +18,7 @@ import {
   type Channel,
   type InputProfile,
   type Settings,
+  type FlightMode,
   type ThrottleMode,
 } from './settings';
 
@@ -31,6 +32,7 @@ const ACTION_LABEL: Record<ButtonAction, string> = {
   mute: 'サウンド オン/オフ',
   tutorial: 'チュートリアル 開始/終了',
   demo: 'デモ（自動操縦） 開始/終了',
+  turtle: 'タートルモード（裏返ったら起こす）',
 };
 
 const CH_LABEL: Record<Channel, string> = { throttle: 'スロットル', yaw: 'ヨー', pitch: 'ピッチ', roll: 'ロール' };
@@ -1031,8 +1033,26 @@ export class SettingsUI {
   private buildSim(): HTMLElement {
     const m = this.s.sim;
     return el('div', {}, [
-      this.select('フライトモード', [['acro', 'アクロ (Rate)'], ['angle', 'アングル (自動水平)']], () => m.mode, (v) => (m.mode = v), () => this.D.sim.mode),
+      this.select<FlightMode>(
+        'フライトモード',
+        [
+          ['althold', '高度維持（初心者向け）'],
+          ['angle', 'アングル（自動水平）'],
+          ['trainer', 'アクロトレーナー（傾き制限つきアクロ）'],
+          ['acro', 'アクロ（Rate）'],
+        ],
+        () => m.mode,
+        (v) => (m.mode = v),
+        () => this.D.sim.mode,
+      ),
+      el('p', {
+        className: 'hint',
+        textContent:
+          '高度維持：アングルと同じ姿勢制御に加えて、スロットルスティックの中央で高度を保ち、上下に倒すと上昇・下降します（気圧センサーを模した高度計なので少し上下します）。' +
+          'アクロトレーナー：アクロと同じ操作感で、傾きが制限角を超えないように止めます（Betaflight の Acro Trainer）。モードは M キー / X ボタンで順に切り替わります。',
+      }),
       this.slider('アングル最大傾き', 20, 85, 1, () => m.maxAngle, (v) => (m.maxAngle = v), (v) => `${v}°`, () => this.D.sim.maxAngle),
+      this.slider('トレーナー制限角', 10, 80, 1, () => m.trainerLimit, (v) => (m.trainerLimit = v), (v) => `${v}°`, () => this.D.sim.trainerLimit),
       this.checkbox('クラッシュ判定', () => m.crash, (v) => (m.crash = v), () => this.D.sim.crash),
       this.slider('クラッシュ速度', 2, 25, 0.5, () => m.crashSpeed, (v) => (m.crashSpeed = v), (v) => `${v} m/s`, () => this.D.sim.crashSpeed),
       this.checkbox('バッテリー消耗・電圧降下', () => m.battery, (v) => (m.battery = v), () => this.D.sim.battery),
@@ -1051,7 +1071,8 @@ export class SettingsUI {
       ['↑ / ↓', 'ピッチ 前 / 後'],
       ['← / →', 'ロール 左 / 右'],
       ['R', 'リセット'],
-      ['M', 'フライトモード切替 (アクロ / アングル)'],
+      ['M', 'フライトモード切替（高度維持 → アングル → アクロトレーナー → アクロ）'],
+      ['F', 'タートルモード（裏返ったとき、倒した方向に起き上がる）'],
       ['C', '視点切替 (FPV / 追従 / 目視)'],
       ['P', '一時停止'],
       ['N', 'モーター音 オン / オフ'],
@@ -1069,7 +1090,7 @@ export class SettingsUI {
       el('p', {
         className: 'hint',
         textContent:
-          'ゲームパッド（標準配置）: 左スティック = スロットル（上に倒した量）/ヨー、右スティック = ピッチ/ロール。A 次へ/決定、B リセット、X モード切替、Y 視点、Start 一時停止、Back 設定（ダイアログでは閉じる）、十字↑ チュートリアル、十字↓ デモ、十字← サウンド。LB/RB は飛行中に指が触れやすいので初期状態では空けてあります。1 つのボタンには 1 つの役割だけが割り当たります。スロットル方式は「操作」タブでトリガー（RT）や全範囲にも変更できます。' +
+          'ゲームパッド（標準配置）: 左スティック = スロットル（上に倒した量）/ヨー、右スティック = ピッチ/ロール。A 次へ/決定、B リセット、X モード切替、Y 視点、Start 一時停止、Back 設定（ダイアログでは閉じる）、十字↑ チュートリアル、十字↓ デモ、十字← サウンド、十字→ タートルモード。LB/RB は飛行中に指が触れやすいので初期状態では空けてあります。1 つのボタンには 1 つの役割だけが割り当たります。スロットル方式は「操作」タブでトリガー（RT）や全範囲にも変更できます。' +
           'RC 送信機は USB ジョイスティックモード (EdgeTX: USB → Joystick) で接続し、「検出」で各スティックを割り当ててください。リセットからスロットルを下げるとアームされます。番号付きゲートを順番に通過し、緑に光るのが次のゲートです。',
       }),
     ]);

@@ -32,6 +32,10 @@ export interface HudInfo {
   banner: string;
   /** craft attitude for the artificial horizon (rad; roll right +, pitch nose-up +), or null to hide */
   horizon: { roll: number; pitch: number } | null;
+  /** what to do after a crash (device-specific), shown under CRASHED */
+  crashHint: string;
+  /** turtle mode instructions, or empty when off */
+  turtle: string;
   /** horizon sidebars (static brackets left / right of centre) */
   sidebars: boolean;
 }
@@ -196,7 +200,7 @@ export class Hud {
     const blink = Math.floor(performance.now() / 400) % 2 === 0;
 
     // top-left: mode / status
-    this.text(h.mode, pad, pad, 'left', 20, h.mode === 'ACRO' ? '#fff' : '#9ef');
+    this.text(h.mode, pad, pad, 'left', 20, h.mode === 'ACRO' ? '#fff' : h.mode === 'TURTLE' ? '#fc6' : '#9ef');
     this.text(h.crashed ? 'CRASH' : h.armed ? 'ARMED' : 'DISARMED', pad, pad + line, 'left', 18, h.crashed ? '#f55' : h.armed ? '#6f6' : '#fc6');
     this.text(`${h.view}  ${h.inputSource}`, pad, pad + line * 2, 'left', 14, '#ccc');
 
@@ -250,9 +254,12 @@ export class Hud {
     }
 
     // center messages
-    if (h.crashed) {
+    if (h.turtle) {
+      this.text('TURTLE MODE', W / 2, H / 2 - 60 * k, 'center', 32, '#fc6');
+      this.text(h.turtle, W / 2, H / 2 - 24 * k, 'center', 18);
+    } else if (h.crashed) {
       this.text('CRASHED', W / 2, H / 2 - 60 * k, 'center', 40, '#f55');
-      this.text('R / リセットボタンで再スタート', W / 2, H / 2 - 20 * k, 'center', 18);
+      this.text(h.crashHint, W / 2, H / 2 - 20 * k, 'center', 18);
     } else if (h.needThrottleDown) {
       this.text('スロットルを下げるとアーム', W / 2, H / 2 - 50 * k, 'center', 22, blink ? '#fc6' : '#fff');
     }

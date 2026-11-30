@@ -79,7 +79,8 @@ describe('button bindings', () => {
 
   it('keeps a customized previous layout', () => {
     const custom = { next: 0, reset: 1, mode: 2, view: 4, pause: 5, demo: -1, tutorial: 8, menu: 9, mute: -1 };
-    expect(profileFromSaved(STD_ID, { buttons: custom }).buttons).toEqual(custom);
+    // kept as saved; actions added later (turtle) get their default when its button is free
+    expect(profileFromSaved(STD_ID, { buttons: custom }).buttons).toEqual({ ...custom, turtle: 15 });
   });
 
   it('keeps current-format profiles as saved', () => {

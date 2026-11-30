@@ -12,6 +12,11 @@ export const G = 9.81;
 const THRUST_LIN = 0.25;
 /** Voltage at which the max thrust (TWR) is specified. */
 const V_NOMINAL = 15.2;
+/**
+ * Thrust of a reversed (turtle mode) prop relative to forward. Kept low enough that the two
+ * reversed motors (~0.7 of the weight at TWR 7) lift one side but cannot fly the quad away.
+ */
+const TURTLE_EFFICIENCY = 0.2;
 
 export function thrustCurve(u: number): number {
   return THRUST_LIN * u + (1 - THRUST_LIN) * u * u;
@@ -106,6 +111,7 @@ const _vt = new Vector3();
 const _rxn = new Vector3();
 const _dq = new Quaternion();
 const _axis = new Vector3();
+const _bodyUp = new Vector3();
 
 function gauss(): number {
   return (Math.random() + Math.random() + Math.random() - 1.5) * 2;
@@ -133,6 +139,12 @@ export class Quad {
   batteryEnabled = true;
   turbulence = 0.5;
   vbatSagComp = 0;
+  /**
+   * Turtle mode (Betaflight "flip over after crash"): while disarmed, the stick direction in the body
+   * frame (x = right, z = back). Motors on the far side spin in reverse, lifting that side so the quad
+   * rolls over towards the stick. Null = off.
+   */
+  turtle: { x: number; z: number } | null = null;
 
   // contact model
   contactK = 4000;
@@ -199,6 +211,23 @@ export class Quad {
     if (cfg.vbatSagComp !== undefined) this.vbatSagComp = cfg.vbatSagComp;
   }
 
+  /**
+   * Mixer throttle (0..1) that makes the four motors produce `thrustN` along the body axis right now,
+   * accounting for battery voltage, axial inflow and the FC's sag-compensation range. Used by the
+   * autopilot and altitude hold, which command thrust rather than stick position.
+   */
+  throttleForThrust(thrustN: number): number {
+    const perMotor = thrustN / 4 / (this.maxMotorThrust * this.thrustScale);
+    _bodyUp.set(0, 1, 0).applyQuaternion(this.q);
+    const vAxial = this.vel.dot(_bodyUp);
+    let u = invThrustCurve(Math.max(0, perMotor));
+    for (let it = 0; it < 3; it++) {
+      const inflow = Math.min(1.15, Math.max(0.25, 1 - vAxial / (60 * u + 10)));
+      u = invThrustCurve(Math.max(0, perMotor / inflow));
+    }
+    return Math.max(0, Math.min(1, (u - this.idle) / ((1 - this.idle) * this.motorRangeScale)));
+  }
+
   /** Motor range factor applied by the FC's sag compensation (1 = none). */
   get motorRangeScale(): number {
     if (!this.batteryEnabled) return 1;
@@ -231,6 +260,7 @@ export class Quad {
     this.crashed = false;
     this.grounded = false;
     this.lastImpact = 0;
+    this.turtle = null;
     this.battery.reset();
   }
 
@@ -297,6 +327,20 @@ export class Quad {
       }
     }
 
+    // turtle mode: reversed motors on the side away from the stick (no PID, disarmed)
+    const turtle = !active && this.turtle;
+    if (turtle) {
+      const { x, z } = turtle;
+      const mag = Math.min(1, Math.hypot(x, z));
+      if (mag > 0.15) {
+        for (let i = 0; i < 4; i++) {
+          const m = this.motors[i];
+          const side = (m.x * x + m.z * z) / (this.arm * Math.hypot(x, z));
+          if (side < -0.1) cmd[i] = mag * Math.min(1, -side);
+        }
+      }
+    }
+
     // ---------------- motors & forces
     const kLag = 1 - Math.exp(-dt / this.motorTau);
     _vb.copy(this.vel).applyQuaternion(_qInv);
@@ -308,7 +352,8 @@ export class Quad {
       this.motor[i] += (cmd[i] - this.motor[i]) * kLag;
       const u = this.motor[i];
       const inflow = clamp(1 - _vb.y / (60 * u + 10), 0, 1.15);
-      const t = thrustCurve(u) * tMax * inflow;
+      // props spinning backwards push the other way, and much less efficiently
+      const t = turtle ? -TURTLE_EFFICIENCY * thrustCurve(u) * tMax : thrustCurve(u) * tMax * inflow;
       this.thrust[i] = t;
       _fb.y += t;
       _tau.x += -m.z * t;

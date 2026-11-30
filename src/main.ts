@@ -11,7 +11,8 @@ import { CameraStabilizer, stabFovScale } from './stabilizer';
 import { ChaseHeading } from './chaseCam';
 import { RaceTracker } from './race';
 import { fcThrottle, fcThrottleInverse } from './fc';
-import { loadSettings, saveSettings, STD_BUTTON_NAMES, type ButtonAction, type ViewMode } from './settings';
+import { FLIGHT_MODES, loadSettings, saveSettings, STD_BUTTON_NAMES, type ButtonAction, type FlightMode, type ViewMode } from './settings';
+import { AltHold } from './altHold';
 import { Tutorial } from './tutorial';
 import { SettingsUI } from './ui';
 import { buildWorld, highlightGates, updateWorld } from './world';
@@ -81,6 +82,8 @@ function resetDrone(): void {
   extCam.position.copy(world.start.pos).add(new THREE.Vector3(0, 1, 3));
   stabilizer.reset();
   chaseHeading.reset(quad.q);
+  altHold.reset();
+  turtleOn = false;
 }
 
 function applySettings(): void {
@@ -167,10 +170,24 @@ input.onAction = (a) => {
       if (demo.active) demo.stop();
       else resetDrone();
       break;
-    case 'mode':
-      settings.sim.mode = settings.sim.mode === 'acro' ? 'angle' : 'acro';
+    case 'mode': {
+      const from = settings.sim.mode;
+      settings.sim.mode = FLIGHT_MODES[(FLIGHT_MODES.indexOf(from) + 1) % FLIGHT_MODES.length];
       saveSettings(settings);
-      showFlash(settings.sim.mode.toUpperCase());
+      altHold.reset();
+      // keyboard: leaving altitude hold, start the manual throttle where the motors are now
+      if (from === 'althold' && input.source === 'keyboard') input.setKeyboardThrottle(fcThrottleInverse(lastMixerThrottle, settings.fc));
+      showFlash(MODE_OSD[settings.sim.mode]);
+      break;
+    }
+    case 'turtle':
+      if (demo.active) break;
+      if (turtleOn) {
+        setTurtle(false);
+        showFlash('TURTLE OFF');
+      } else if (quad.grounded) {
+        setTurtle(true); // the HUD shows TURTLE MODE and how to use it
+      } else showFlash('着地してから');
       break;
     case 'view':
       settings.sim.view = VIEWS[(VIEWS.indexOf(settings.sim.view) + 1) % VIEWS.length];
@@ -187,6 +204,50 @@ input.onAction = (a) => {
   }
 };
 
+/** OSD names of the flight modes. */
+const MODE_OSD: Record<FlightMode, string> = { althold: 'ALT HOLD', angle: 'ANGLE', trainer: 'TRAINER', acro: 'ACRO' };
+const altHold = new AltHold();
+/** mixer throttle of the last physics step (what the motors were asked for) */
+let lastMixerThrottle = 0;
+/** turtle mode (flip over after crash) engaged */
+let turtleOn = false;
+/** time the crashed quad has been resting upright */
+let crashRest = 0;
+
+function setTurtle(on: boolean): void {
+  turtleOn = on;
+  quad.armed = false;
+  if (!on) quad.turtle = null;
+}
+
+/** "key" on the keyboard, or the button assigned to the action on the active controller. */
+function control(a: ButtonAction, key: string): string {
+  const pad = input.source === 'gamepad' ? input.getGamepad() : null;
+  if (!pad) return key;
+  const i = input.profileFor(pad).buttons[a];
+  return i < 0 ? '（未割り当て）' : (pad.mapping === 'standard' && STD_BUTTON_NAMES[i]) || `ボタン${i}`;
+}
+
+/** Throttle low enough to arm: bottom of the stick, or centre / below in altitude hold. */
+function throttleLowForArming(): boolean {
+  return settings.sim.mode === 'althold' ? input.climb < 0.1 : input.sticks.throttle < 0.05;
+}
+
+/** After a crash: turtle mode ends once upright, and a quad resting upright can be re-armed. */
+function updateRecovery(dt: number): void {
+  const upright = quad.upInBody(_up).y > 0.85 && quad.grounded && quad.w.length() < 1.5;
+  if (turtleOn && upright) {
+    setTurtle(false);
+    quad.crashed = false;
+    showFlash('UPRIGHT');
+  }
+  crashRest = quad.crashed && !turtleOn && !demo.active && upright && quad.vel.length() < 0.3 ? crashRest + dt : 0;
+  if (crashRest > 0.8) {
+    quad.crashed = false; // disarmed: lower the throttle to re-arm
+    crashRest = 0;
+  }
+}
+
 // ---------------------------------------------------------------- loop
 function stepPhysics(dt: number): void {
   world.collision.broadphase(quad.pos, 3 + quad.vel.length() * dt * 2);
@@ -197,8 +258,11 @@ function stepPhysics(dt: number): void {
     if (demo.active) throttle = demo.control(h, rateSp);
     else {
       rateSetpoint(input.sticks, quad, settings, rateSp);
-      throttle = fcThrottle(input.sticks.throttle, settings.fc);
+      throttle = settings.sim.mode === 'althold' ? altHold.compute(quad, input.climb, h) : fcThrottle(input.sticks.throttle, settings.fc);
     }
+    lastMixerThrottle = throttle;
+    // turtle: stick direction in the body frame (right = +x, forward = -z)
+    quad.turtle = turtleOn ? { x: input.sticks.roll, z: -input.sticks.pitch } : null;
     prevPos.copy(quad.pos);
     quad.step(h, throttle, rateSp, world.collision);
     simTime += h;
@@ -302,7 +366,7 @@ function measureHover(dt: number): void {
     hover.stable = 0;
     return;
   }
-  const v = fcThrottle(input.sticks.throttle, settings.fc);
+  const v = lastMixerThrottle;
   // restart the average at the start of each steady stretch, keep the last good value meanwhile
   hover.avg = hover.stable === 0 ? v : hover.avg + (v - hover.avg) * (1 - Math.exp(-dt / 1.0));
   hover.stable += dt;
@@ -324,14 +388,17 @@ function frame(now: number): void {
   if (!ui.open) demo.update();
 
   // arming: lower throttle to arm after reset
-  const needThrottleDown = !demo.active && !quad.armed && !quad.crashed && input.sticks.throttle >= 0.05;
-  if (!demo.active && !quad.armed && !quad.crashed && input.sticks.throttle < 0.05) quad.armed = true;
+  const canArm = !demo.active && !quad.armed && !quad.crashed && !turtleOn;
+  const needThrottleDown = canArm && !throttleLowForArming();
+  if (canArm && throttleLowForArming()) quad.armed = true;
+  if (demo.active || !quad.armed) altHold.reset();
 
   const running = !paused && !ui.open && !tutorial.offering;
   if (running) {
     stepPhysics(dt);
     if (quad.armed) flightTime += dt;
     measureHover(dt);
+    updateRecovery(dt);
   }
   tutorial.update(dt, running);
 
@@ -378,14 +445,21 @@ function frame(now: number): void {
   hud.draw({
     horizon: fpvView && settings.osd.horizon ? { roll: -_euler.z, pitch: _euler.x } : null,
     sidebars: fpvView && settings.osd.sidebars,
-    mode: demo.active ? 'DEMO' : settings.sim.mode === 'acro' ? 'ACRO' : 'ANGLE',
+    mode: demo.active ? 'DEMO' : turtleOn ? 'TURTLE' : MODE_OSD[settings.sim.mode],
+    crashHint: quad.crashed
+      ? quad.upInBody(_up).y < 0.3
+        ? `${control('turtle', 'F')} でタートルモード ・ ${control('reset', 'R')} でリセット`
+        : `${control('reset', 'R')} でリセット（止まると再アームできます）`
+      : '',
+    turtle: turtleOn ? `スティックを起こしたい方向へ倒す ・ ${control('turtle', 'F')} で終了` : '',
     view: settings.sim.view.toUpperCase(),
     armed: quad.armed,
     crashed: quad.crashed,
     needThrottleDown,
     paused,
     // like Betaflight's OSD: the throttle channel (after the transmitter), not the motor command
-    throttle: demo.active ? fcThrottleInverse(demo.throttle, settings.fc) : input.sticks.throttle,
+    // altitude hold shows the motor command (the stick only sets the climb rate)
+    throttle: demo.active ? fcThrottleInverse(demo.throttle, settings.fc) : settings.sim.mode === 'althold' ? lastMixerThrottle : input.sticks.throttle,
     speedKmh: quad.vel.length() * 3.6,
     altitude: quad.pos.y,
     voltage: b.voltage,

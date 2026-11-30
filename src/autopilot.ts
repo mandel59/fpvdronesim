@@ -1,5 +1,5 @@
 import { Matrix4, Quaternion, Vector3 } from 'three';
-import { G, invThrustCurve, type Quad } from './quad';
+import { G, type Quad } from './quad';
 import type { Gate } from './race';
 
 /**
@@ -190,16 +190,7 @@ export class Autopilot {
     // collective on the current body axis
     this._bodyUp.set(0, 1, 0).applyQuaternion(quad.q);
     const cosErr = Math.max(0.3, this._bodyUp.dot(up));
-    const perMotor = thrustN / cosErr / 4 / (quad.maxMotorThrust * quad.thrustScale);
-    // compensate the thrust loss from axial inflow (same model as Quad.step)
-    const vAxial = quad.vel.dot(this._bodyUp);
-    let u = invThrustCurve(perMotor);
-    for (let it = 0; it < 3; it++) {
-      const inflow = Math.min(1.15, Math.max(0.25, 1 - vAxial / (60 * u + 10)));
-      u = invThrustCurve(perMotor / inflow);
-    }
-    // undo the FC's sag-compensation range attenuation (applied in the mixer)
-    const throttle = Math.max(0, Math.min(1, (u - quad.idle) / ((1 - quad.idle) * quad.motorRangeScale)));
+    const throttle = quad.throttleForThrust(thrustN / cosErr);
 
     // desired attitude: body up = thrust direction, nose along the path
     const head = this._head.copy(ahead.t);

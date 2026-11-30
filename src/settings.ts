@@ -3,7 +3,9 @@ import type { StabMode } from './stabilizer';
 import { defaultFc, type FcSettings } from './fc';
 import { defaultTx, sanitizeTx, type TxSettings } from './transmitter';
 
-export type FlightMode = 'acro' | 'angle';
+/** Flight modes, from beginner to expert (the mode button cycles in this order). */
+export type FlightMode = 'althold' | 'angle' | 'trainer' | 'acro';
+export const FLIGHT_MODES: FlightMode[] = ['althold', 'angle', 'trainer', 'acro'];
 export type ViewMode = 'fpv' | 'chase' | 'los';
 export type Channel = 'throttle' | 'yaw' | 'pitch' | 'roll';
 export const CHANNELS: Channel[] = ['throttle', 'yaw', 'pitch', 'roll'];
@@ -17,8 +19,8 @@ export const CHANNELS: Channel[] = ['throttle', 'yaw', 'pitch', 'roll'];
 export type ThrottleMode = 'absolute' | 'spring' | 'trigger';
 
 /** 'next' = confirm / advance (dialogs, tutorial). Each physical button should map to at most one action. */
-export type ButtonAction = 'next' | 'reset' | 'mode' | 'view' | 'menu' | 'pause' | 'mute' | 'tutorial' | 'demo';
-export const BUTTON_ACTIONS: ButtonAction[] = ['next', 'reset', 'mode', 'view', 'menu', 'pause', 'mute', 'tutorial', 'demo'];
+export type ButtonAction = 'next' | 'reset' | 'mode' | 'view' | 'menu' | 'pause' | 'mute' | 'tutorial' | 'demo' | 'turtle';
+export const BUTTON_ACTIONS: ButtonAction[] = ['next', 'reset', 'mode', 'view', 'menu', 'pause', 'mute', 'tutorial', 'demo', 'turtle'];
 
 /**
  * Assigns `button` to `action` and unassigns it from any other action.
@@ -105,6 +107,8 @@ export interface Settings {
     battery: boolean;
     turbulence: number;
     maxAngle: number;
+    /** acro trainer angle limit (deg), Betaflight acro_trainer_angle_limit */
+    trainerLimit: number;
     showSticks: boolean;
   };
   graphics: {
@@ -135,7 +139,7 @@ export interface InputPreset {
   profile: () => InputProfile;
 }
 
-const NO_BUTTONS: Record<ButtonAction, number> = { next: -1, reset: -1, mode: -1, view: -1, menu: -1, pause: -1, mute: -1, tutorial: -1, demo: -1 };
+const NO_BUTTONS: Record<ButtonAction, number> = { next: -1, reset: -1, mode: -1, view: -1, menu: -1, pause: -1, mute: -1, tutorial: -1, demo: -1, turtle: -1 };
 
 /**
  * Default buttons for the W3C "standard" mapping (Xbox names).
@@ -153,6 +157,7 @@ export const STANDARD_BUTTONS: Record<ButtonAction, number> = {
   tutorial: 12, // d-pad up
   demo: 13, // d-pad down
   mute: 14, // d-pad left
+  turtle: 15, // d-pad right
 };
 
 /** Defaults shipped by earlier versions (A = reset ...), migrated on load. */
@@ -169,6 +174,7 @@ const PREVIOUS_STANDARD_BUTTONS: Record<ButtonAction, number> = {
   tutorial: 8,
   menu: 9,
   mute: -1,
+  turtle: -1,
 };
 
 /** True when every stored binding equals that layout (profiles saved before some actions existed lack those keys). */
@@ -258,13 +264,14 @@ export function defaultSettings(): Settings {
       fov: 115,
     },
     sim: {
-      mode: 'angle',
+      mode: 'althold',
       view: 'fpv',
       crash: true,
       crashSpeed: 9,
       battery: true,
       turbulence: 0.5,
       maxAngle: 55,
+      trainerLimit: 20,
       showSticks: false,
     },
     graphics: {
@@ -372,6 +379,7 @@ export function loadSettings(): Settings {
       migrateThrottle(s, parsed);
       if (!['off', 'normal', 'strong'].includes(s.video.stabilizer)) s.video.stabilizer = 'off';
       migrateThrottleLimit(s);
+      if (!FLIGHT_MODES.includes(s.sim.mode)) s.sim.mode = 'althold';
       // profiles are a dynamic map: merge each one onto a full default profile
       const profiles = parsed?.input?.profiles;
       if (profiles && typeof profiles === 'object') {
