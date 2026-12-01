@@ -1,5 +1,9 @@
 import { COURSES, courseById, DEFAULT_COURSE_ID, lapLength } from './courses';
 import { compassName } from './wind';
+import { GATE_SIZES } from './track';
+
+/** Labels for the gate size choices. */
+const GATE_NOTE: Record<number, string> = { 1.5: '（実機の標準・MultiGP 5 ft）', 1.8: '（従来の大きさ）', 2.4: '（大・既定）', 3: '（特大）' };
 import { applyPreset, matchingPreset, PRESETS } from './presets';
 import { fmtTime } from './hud';
 import { airDensityRatio } from './quad';
@@ -1149,6 +1153,18 @@ export class SettingsUI {
         },
         () => DEFAULT_COURSE_ID,
       ),
+      this.select(
+        'ゲートの大きさ',
+        GATE_SIZES.map((g) => [String(g), `${g} m 角${GATE_NOTE[g] ?? ''}`] as [string, string]),
+        () => String(this.s.sim.gateSize),
+        (v) => (this.s.sim.gateSize = Number(v)),
+        () => String(this.D.sim.gateSize),
+      ),
+      el('p', {
+        className: 'hint',
+        textContent:
+          'ゲートの開口の大きさです（位置と下端の高さは変わりません）。実際のレースでは 1.5 m 角前後が標準です。大きいほど通りやすいので、ベストラップは大きさごとに別に記録します。',
+      }),
     );
     const info = el('table', { className: 'help' });
     page.append(info);
@@ -1161,7 +1177,7 @@ export class SettingsUI {
         ['標高', `${c.elevation} m（空気の密度 海面の ${Math.round(airDensityRatio(c.elevation) * 100)}%）`],
         ['風', `${compassName(c.wind.from)}から ${c.wind.speed} m/s（高さ 10 m、シミュレーションタブで変更できます）`],
         ['地面', c.surface === 'grass' ? '草地（低く飛ぶとアームやプロペラが草に引っかかる）' : '舗装（草の抵抗がないので、接地すると草地より滑りやすい）'],
-        ['ゲート数', `${c.gates.length}`],
+        ['ゲート数', `${c.gates.length}（開口 ${this.s.sim.gateSize} m 角）`],
         ['1 周の距離', `約 ${Math.round(lapLength(c))} m（ゲートを結んだ長さ）`],
         ['最も高いゲート', `下端 ${Math.max(...c.gates.map((g) => g.bottom))} m`],
         ['ベストラップ', isFinite(best) ? fmtTime(best) : 'まだ記録がありません'],

@@ -5,22 +5,25 @@ import { makeGate, type Gate } from './race';
 
 /** Gate geometry and course -> gates / start (DOM-free so it can be used in tests). */
 
-export const GATE_W = 1.8;
-export const GATE_H = 1.8;
+/** Gate opening sizes on offer (square, m). 1.5 m is about the MultiGP standard 5 ft gate. */
+export const GATE_SIZES = [1.5, 1.8, 2.4, 3.0] as const;
+/** The size the courses were first made with (records at this size keep the plain course key). */
+export const CLASSIC_GATE_SIZE = 1.8;
+export const DEFAULT_GATE_SIZE = 2.4;
 export const BAR = 0.12;
 
 /** Height of the quad's origin when resting on the start pad. */
 const START_HEIGHT = 0.04;
 
 /** Gates oriented along the course tangent (flown toward their local -Z). */
-export function buildGates(course: Course): Gate[] {
+export function buildGates(course: Course, size: number = DEFAULT_GATE_SIZE): Gate[] {
   const specs = course.gates;
   const n = specs.length;
   return specs.map(({ x, z, bottom, hangTo, base }, i) => {
     const prev = specs[(i - 1 + n) % n];
     const next = specs[(i + 1) % n];
     const yaw = Math.atan2(-(next.x - prev.x), -(next.z - prev.z));
-    return makeGate(new Vector3(x, bottom + GATE_H / 2 + BAR, z), yaw, GATE_W, GATE_H, hangTo, base);
+    return makeGate(new Vector3(x, bottom + size / 2 + BAR, z), yaw, size, size, hangTo, base);
   });
 }
 
@@ -41,12 +44,13 @@ export interface GatePart {
 }
 
 export function gateParts(g: Gate): GatePart[] {
-  const ow = GATE_W / 2 + BAR / 2, oh = GATE_H / 2 + BAR / 2;
+  const W = g.halfW * 2, H = g.halfH * 2;
+  const ow = W / 2 + BAR / 2, oh = H / 2 + BAR / 2;
   const parts: GatePart[] = [
-    { x: 0, y: oh, w: GATE_W + BAR * 2, h: BAR, d: BAR, leg: false },
-    { x: 0, y: -oh, w: GATE_W + BAR * 2, h: BAR, d: BAR, leg: false },
-    { x: -ow, y: 0, w: BAR, h: GATE_H, d: BAR, leg: false },
-    { x: ow, y: 0, w: BAR, h: GATE_H, d: BAR, leg: false },
+    { x: 0, y: oh, w: W + BAR * 2, h: BAR, d: BAR, leg: false },
+    { x: 0, y: -oh, w: W + BAR * 2, h: BAR, d: BAR, leg: false },
+    { x: -ow, y: 0, w: BAR, h: H, d: BAR, leg: false },
+    { x: ow, y: 0, w: BAR, h: H, d: BAR, leg: false },
   ];
   if (g.hangTo !== undefined) {
     // hanging: two rods from the top bar up to the structure it hangs from
@@ -74,4 +78,10 @@ export function addGateColliders(collision: CollisionWorld, gates: Gate[]): void
       collision.add(boxCollider(gateToWorld(g, p.x, p.y, 0), new Vector3(p.w / 2, p.h / 2, p.d / 2), g.yaw));
     }
   }
+}
+
+/** Best-lap key for a course flown with a gate size: bigger gates are easier, so each size keeps its
+ * own record (the original 1.8 m gates keep the plain course id, so old records stay where they were). */
+export function recordKey(courseId: string, gateSize: number): string {
+  return gateSize === CLASSIC_GATE_SIZE ? courseId : `${courseId}@${gateSize}`;
 }

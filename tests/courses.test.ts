@@ -4,7 +4,7 @@ import { BestLaps, type KeyValueStore } from '../src/records';
 import { Vector3 } from 'three';
 import { CollisionWorld } from '../src/collision';
 import { addSceneryColliders, sceneryItems } from '../src/scenery';
-import { buildGates, courseStart, gateParts, GATE_H } from '../src/track';
+import { buildGates, courseStart, gateParts, GATE_SIZES, recordKey } from '../src/track';
 
 class MemoryStore implements KeyValueStore {
   data = new Map<string, string>();
@@ -49,6 +49,31 @@ describe('courses', () => {
     }
   });
 
+  it('keeps every gate size clear of the scenery across the whole opening', () => {
+    for (const c of COURSES) {
+      const world = new CollisionWorld();
+      addSceneryColliders(world, sceneryItems(c));
+      const n = new Vector3(), p = new Vector3();
+      for (const size of GATE_SIZES) {
+        for (const g of buildGates(c, size)) {
+          world.broadphase(g.center, size + 2);
+          // 3 x 3 points over the opening, out to its edges, each with a little room around it
+          for (const a of [-0.9, 0, 0.9])
+            for (const b of [-0.9, 0, 0.9]) {
+              p.set(g.center.x + g.cos * a * g.halfW, g.center.y + b * g.halfH, g.center.z - g.sin * a * g.halfW);
+              expect(world.query(p, 0.2, n), `${c.id} ${size} m gate at ${g.center.x},${g.center.z}`).toBe(0);
+            }
+        }
+      }
+    }
+  });
+
+  it('keeps a best lap per gate size (the original size under the plain course id)', () => {
+    expect(recordKey('meadow', 1.8)).toBe('meadow');
+    expect(recordKey('meadow', 2.4)).toBe('meadow@2.4');
+    expect(recordKey('factory', 1.5)).not.toBe(recordKey('factory', 3));
+  });
+
   it('hangs a gate from above, or stands it on an upper floor', () => {
     const course = { ...courseById('factory'), gates: [
       { x: 0, z: 0, bottom: 4, hangTo: 8.6 },
@@ -61,7 +86,7 @@ describe('courses', () => {
     const rods = gateParts(hung).filter((p) => p.leg);
     expect(rods).toHaveLength(2);
     for (const r of rods) {
-      expect(r.y - r.h / 2).toBeGreaterThan(GATE_H / 2); // above the opening
+      expect(r.y - r.h / 2).toBeGreaterThan(hung.halfH); // above the opening
       expect(top(hung, r)).toBeCloseTo(8.6, 6); // up to the girder
     }
     for (const l of gateParts(upstairs).filter((p) => p.leg)) expect(bottom(upstairs, l)).toBeCloseTo(6.2, 6);

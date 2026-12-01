@@ -92,6 +92,36 @@ describe('autopilot demo', () => {
     expect(r.gatesPassed).toBeGreaterThanOrEqual(30);
   });
 
+  it.each(COURSES.flatMap((c) => [1.5, 3].map((s) => [c.id, s, c] as const)))('flies the %s course through %s m gates', (_id, size, course) => {
+    const gates = buildGates(course, size);
+    const start = courseStart(course);
+    const world = new CollisionWorld();
+    addGateColliders(world, gates);
+    addSceneryColliders(world, sceneryItems(course));
+    const quad = new Quad({ turbulence: 0.5, battery: false, crash: true, crashSpeed: 9, elevation: course.elevation, groundCover: course.surface });
+    quad.wind = courseWind(course);
+    quad.reset(start.pos, start.yaw);
+    quad.armed = true;
+    const race = new RaceTracker(gates);
+    const ap = new Autopilot();
+    ap.reset(start.pos);
+    const sp = new Vector3(), prev = new Vector3();
+    let hits = 0, t = 0;
+    while (race.laps.length < 1 && t < 80 && !quad.crashed) {
+      world.broadphase(quad.pos, 4);
+      const thr = ap.compute(quad, gates, race.next, sp, DT);
+      prev.copy(quad.pos);
+      quad.step(DT, thr, sp, world);
+      t += DT;
+      if (quad.lastImpact > 2) hits++;
+      quad.lastImpact = 0;
+      race.update(prev, quad.pos, t);
+    }
+    expect(quad.crashed).toBe(false);
+    expect(hits).toBe(0);
+    expect(race.laps.length).toBe(1);
+  });
+
   it('still completes a lap with battery sag enabled', () => {
     const r = flyDemo(45, true);
     expect(r.quad.crashed).toBe(false);

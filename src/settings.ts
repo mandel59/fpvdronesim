@@ -1,4 +1,5 @@
 import { COURSES, DEFAULT_COURSE_ID } from './courses';
+import { DEFAULT_GATE_SIZE, GATE_SIZES } from './track';
 import type { RateAxis } from './rates';
 import type { StabMode } from './stabilizer';
 import { defaultFc, type FcSettings } from './fc';
@@ -114,6 +115,8 @@ export interface Settings {
     /** acro trainer angle limit (deg), Betaflight acro_trainer_angle_limit */
     trainerLimit: number;
     showSticks: boolean;
+    /** gate opening (square, m): one of GATE_SIZES */
+    gateSize: number;
   };
   /** wind: the course's prevailing wind, scaled / turned */
   wind: {
@@ -298,6 +301,7 @@ export function defaultSettings(): Settings {
       maxAngle: 55,
       trainerLimit: 20,
       showSticks: false,
+      gateSize: DEFAULT_GATE_SIZE,
     },
     wind: {
       strength: 1,
@@ -417,6 +421,7 @@ export function loadSettings(): Settings {
       if (s.osd.speedUnit !== 'kmh' && s.osd.speedUnit !== 'ms') s.osd.speedUnit = 'kmh';
       migrateThrottleLimit(s);
       if (!FLIGHT_MODES.includes(s.sim.mode)) s.sim.mode = 'angle';
+      if (!(GATE_SIZES as readonly number[]).includes(s.sim.gateSize)) s.sim.gateSize = DEFAULT_GATE_SIZE;
       // profiles are a dynamic map: merge each one onto a full default profile
       const profiles = parsed?.input?.profiles;
       if (profiles && typeof profiles === 'object') {

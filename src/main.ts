@@ -10,7 +10,8 @@ import { InputManager } from './input';
 import { Quad } from './quad';
 import { CameraStabilizer, stabFovScale } from './stabilizer';
 import { ChaseHeading } from './chaseCam';
-import { courseById } from './courses';
+import { courseById, type Course } from './courses';
+import { recordKey } from './track';
 import { RaceTracker } from './race';
 import { BestLaps } from './records';
 import { fcThrottle, fcThrottleInverse } from './fc';
@@ -35,7 +36,7 @@ document.getElementById('app')!.append(renderer.domElement);
 const scene = new THREE.Scene();
 // the course decides the world, gates, start, pilot spot and elevation (air density)
 let course = courseById(settings.courseId);
-let world = buildWorld(scene, renderer, course);
+let world = buildWorld(scene, renderer, course, settings.sim.gateSize);
 const bestLaps = new BestLaps(localStorage);
 
 const quad = new Quad();
@@ -83,7 +84,7 @@ scene.add(extCam);
 
 const input = new InputManager(settings);
 const race = new RaceTracker(world.gates);
-race.best = bestLaps.get(course.id);
+race.best = bestLaps.get(recordKey(course.id, world.gateSize));
 const hud = new Hud(document.getElementById('hud') as HTMLCanvasElement);
 const audio = new MotorAudio();
 const camPos = new THREE.Vector3();
@@ -119,6 +120,8 @@ function resetDrone(): void {
 }
 
 function applySettings(): void {
+  // other gates: the gates (and their colliders and the demo's path) are rebuilt with the world
+  if (world.gateSize !== settings.sim.gateSize) rebuildWorld(course);
   quad.configure({ ...settings.quad, ...settings.sim, vbatSagComp: settings.fc.vbatSagComp, elevation: course.elevation, groundCover: course.surface });
   applyWind();
   const ov = tutorial.overrides;
@@ -188,15 +191,20 @@ function startTutorial(course?: TutorialCourseId): void {
 function switchCourse(id: string): void {
   const next = courseById(id);
   if (next.id === course.id) return;
-  demo.stop(); // (restores the pilot's best of the course it was flying)
+  wind.grid = null; // the old field belongs to the old buildings
+  rebuildWorld(next);
+  applySettings(); // elevation, ground cover, wind, shadows
+}
+
+/** Builds the world anew (another course, or other gates), with its gates, records and pad. */
+function rebuildWorld(next: Course): void {
+  demo.stop(); // (restores the pilot's best of what it was flying)
   disposeWorld(scene, world);
   course = next;
   settings.courseId = course.id;
-  world = buildWorld(scene, renderer, course);
+  world = buildWorld(scene, renderer, course, settings.sim.gateSize);
   race.gates = world.gates;
-  race.best = bestLaps.get(course.id);
-  wind.grid = null; // the old field belongs to the old buildings
-  applySettings(); // elevation, ground cover, wind, shadows
+  race.best = bestLaps.get(recordKey(course.id, world.gateSize));
   resetDrone();
   chaseHeading.reset(quad.q);
   if (import.meta.env.DEV) Object.assign(window, { __sim: { ...(window as unknown as { __sim: object }).__sim, world } });
@@ -355,7 +363,7 @@ function stepPhysics(dt: number): void {
         if (demo.active) showFlash(`DEMO LAP ${fmtTime(ev.time)}`);
         else {
           showFlash(`LAP ${fmtTime(ev.time)}${ev.best ? '  BEST!' : ''}`);
-          if (ev.best) bestLaps.submit(course.id, ev.time);
+          if (ev.best) bestLaps.submit(recordKey(course.id, world.gateSize), ev.time);
         }
       }
     }
@@ -487,7 +495,7 @@ function measureHover(dt: number): void {
   if (hover.stable > 2) hover.value = hover.avg;
 }
 // saved records only (demo laps never count)
-ui.bestLap = (id) => bestLaps.get(id);
+ui.bestLap = (id) => bestLaps.get(recordKey(id, settings.sim.gateSize));
 ui.hoverMeasurement = () => (isFinite(hover.value) ? { mixer: hover.value, live: hover.stable > 2 } : null);
 
 let last = performance.now();

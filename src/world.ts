@@ -6,10 +6,12 @@ import { addSceneryColliders, FACTORY, sceneryFootprints, sceneryItems, WINDSOCK
 import type { Gate } from './race';
 import type { Course } from './courses';
 import type { WindModel } from './wind';
-import { addGateColliders, BAR, buildGates, courseStart, GATE_H, gateParts } from './track';
+import { addGateColliders, BAR, buildGates, courseStart, gateParts } from './track';
 
 export interface World {
   course: Course;
+  /** gate opening size it was built with (m) */
+  gateSize: number;
   /** everything built for this course (removed by disposeWorld) */
   root: THREE.Group;
   collision: CollisionWorld;
@@ -270,7 +272,7 @@ function distToSegment(px: number, pz: number, ax: number, az: number, bx: numbe
  * and its scenery set (only "meadow" so far: buildings, containers, a bando frame and trees that keep
  * clear of the course line).
  */
-export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, course: Course): World {
+export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, course: Course, gateSize: number): World {
   // everything of this course goes under one group, so switching courses can drop it in one go
   const root = new THREE.Group();
   root.name = 'world';
@@ -340,7 +342,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
   root.add(padMark);
 
   // ---------------- gates
-  const gates = buildGates(course);
+  const gates = buildGates(course, gateSize);
   addGateColliders(collision, gates);
   const gateMeshes: THREE.MeshStandardMaterial[] = [];
   const postMat = new THREE.MeshStandardMaterial({ color: 0x555a60, roughness: 0.6, metalness: 0.4 });
@@ -358,7 +360,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
       gateBatch.addMatrix(unitBox, p.leg ? postMat : mat, lm);
     }
     const plate = numberSprite(i + 1);
-    plate.position.set(0, GATE_H / 2 + BAR + 0.45, 0).applyMatrix4(gm);
+    plate.position.set(0, g.halfH + BAR + 0.45, 0).applyMatrix4(gm);
     root.add(plate);
   });
   gateBatch.flush(root);
@@ -481,7 +483,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
   }
 
   const pilot = new THREE.Vector3(course.pilot.x, course.pilot.y, course.pilot.z);
-  return { course, root, collision, gates, gateMeshes, start, pilot, sun, sky, sunDir, windsocks };
+  return { course, gateSize, root, collision, gates, gateMeshes, start, pilot, sun, sky, sunDir, windsocks };
 }
 
 function numberSprite(num: number): THREE.Sprite {
