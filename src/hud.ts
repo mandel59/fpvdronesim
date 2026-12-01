@@ -289,7 +289,8 @@ export class Hud {
     if (h.sticks) this.drawSticks(h.sticks, W / 2, H - pad - 100 * k);
     // persistent notice (e.g. the demo): under the lap timer at the top, clear of the stick overlay
     if (h.banner) this.text(h.banner, W / 2, pad + line * 3.2, 'center', 15, blink ? '#9ef' : '#fff');
-    if (h.soundHint) this.text('クリックまたはキー入力でサウンド開始', W / 2, H - pad - line * 2, 'center', 14, '#ccc');
+    // top centre under the race info (and under the demo notice when shown), clear of the stick overlay
+    if (h.soundHint) this.text('クリックまたはキー入力でサウンド開始', W / 2, pad + line * (h.banner ? 4.2 : 3.2), 'center', 14, '#ccc');
     if (h.paused) this.text('PAUSED', W / 2, H / 2 + 60 * k, 'center', 32, '#9ef');
     if (h.flash && h.flashAge < 2.5) {
       const a = Math.max(0, 1 - h.flashAge / 2.5);
