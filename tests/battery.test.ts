@@ -27,6 +27,25 @@ describe('LiPo model', () => {
   });
 });
 
+describe('motor speed (sound pitch)', () => {
+  it('follows the battery voltage at the same motor output', () => {
+    const q = new Quad({ battery: true });
+    q.reset(new Vector3(0, 10, 0), 0);
+    q.motor.fill(0.5);
+    q.battery.update(0, 10); // full pack
+    const full = q.motorRpm(0);
+    q.battery.usedAh = 1.4; // nearly empty
+    q.battery.update(0, 10);
+    const low = q.motorRpm(0);
+    expect(low / full).toBeCloseTo(q.battery.voltage / (4 * 4.2 - 10 * 0.02), 1);
+    expect(low).toBeLessThan(full * 0.9);
+    // full throttle on a nominal pack is 1
+    const n = new Quad({ battery: false });
+    n.motor.fill(1);
+    expect(n.motorRpm(0)).toBeCloseTo(1, 9);
+  });
+});
+
 describe('energy limits', () => {
   it('a full-throttle climb runs the pack flat in about a minute and then comes down', () => {
     const q = new Quad({ turbulence: 0, battery: true });

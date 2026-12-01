@@ -7,6 +7,8 @@
 
 export interface MotorAudioInput {
   motors: readonly number[]; // 0..1 motor outputs
+  /** motor speeds relative to full throttle on a nominal pack (Quad.motorRpm): sets the pitch */
+  rpm: readonly number[];
   speed: number; // m/s
   /** distance from listener (0 in FPV) */
   distance: number;
@@ -109,8 +111,9 @@ export class MotorAudio {
     p.motors.forEach((u, i) => {
       const v = this.voices[i];
       sum += u;
-      // blade-pass-like fundamental: idle ~110 Hz, full ~1100 Hz
-      const f = (70 + 1050 * Math.sqrt(Math.max(0, u)) * (0.85 + 0.15 * u)) * DETUNE[i] * doppler;
+      // blade-pass-like fundamental from the motor speed: ~200 Hz at idle, ~1100 Hz at full throttle
+      // on a nominal pack; it sinks as the battery voltage drops, like a real quad late in a pack
+      const f = (70 + 1050 * Math.max(0, p.rpm[i] ?? 0)) * DETUNE[i] * doppler;
       v.saw.frequency.setTargetAtTime(f, t, tc);
       v.sq.frequency.setTargetAtTime(f * 2.003, t, tc);
       v.filter.frequency.setTargetAtTime(Math.min(16000, f * (3 + 5 * u)), t, tc);

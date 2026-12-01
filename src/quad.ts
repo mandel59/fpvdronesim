@@ -316,6 +316,16 @@ export class Quad {
     return Math.max(0, Math.min(1, (u - this.idle) / ((1 - this.idle) * this.motorRangeScale)));
   }
 
+  /**
+   * Speed of motor i relative to full throttle on a nominal-voltage pack. Static thrust goes with
+   * rpm², so rpm ~ sqrt(thrust curve); and rpm follows duty x battery voltage, so it drops as the
+   * pack sags or empties (the same voltage factor the thrust model uses, square-rooted).
+   */
+  motorRpm(i: number): number {
+    const v = this.batteryEnabled ? this.battery.voltage / V_NOMINAL : 1;
+    return Math.sqrt(thrustCurve(this.motor[i])) * v;
+  }
+
   /** Motor range factor applied by the FC's sag compensation (1 = none). */
   get motorRangeScale(): number {
     if (!this.batteryEnabled) return 1;

@@ -62,6 +62,8 @@ race.best = bestLaps.get(course.id);
 const hud = new Hud(document.getElementById('hud') as HTMLCanvasElement);
 const audio = new MotorAudio();
 const camPos = new THREE.Vector3();
+/** per-motor speed for the motor sound (filled each frame) */
+const motorRpm = [0, 0, 0, 0];
 
 // ---------------------------------------------------------------- state
 let paused = false;
@@ -477,8 +479,10 @@ function frame(now: number): void {
   const fpv = settings.sim.view === 'fpv';
   const dist = fpv ? 0 : camPos.distanceTo(quad.pos);
   const radial = dist > 0.01 ? tmp.subVectors(quad.pos, camPos).dot(quad.vel) / dist : 0;
+  for (let i = 0; i < 4; i++) motorRpm[i] = quad.motorRpm(i);
   audio.update({
     motors: quad.motor,
+    rpm: motorRpm,
     speed: quad.vel.length(),
     distance: dist,
     radialVelocity: fpv ? 0 : radial,
