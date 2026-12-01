@@ -563,5 +563,5 @@ function frame(now: number): void {
 applySettings();
 resetDrone();
 tutorial.offerIfFirstVisit();
-if (import.meta.env.DEV) Object.assign(window, { __sim: { quad, settings, race, fpvCam, world, scene, model, audio, tutorial, demo, input, ui } });
+if (import.meta.env.DEV) Object.assign(window, { __sim: { quad, settings, race, fpvCam, world, scene, model, audio, tutorial, demo, input, ui, renderer } });
 requestAnimationFrame(frame);
