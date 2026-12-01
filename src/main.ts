@@ -265,6 +265,19 @@ function updateRecovery(dt: number): void {
 }
 
 // ---------------------------------------------------------------- loop
+/** consumed-capacity alarm: on once the mAh drawn reaches the setting (0 = off) */
+function capAlarmOn(): boolean {
+  const a = settings.osd.capAlarmMah;
+  return quad.batteryEnabled && a > 0 && quad.battery.usedAh * 1000 >= a;
+}
+let capAlarmShown = false;
+/** Flash LAND SOON once when the alarm trips (the OSD line then stays on). */
+function checkCapAlarm(): void {
+  const on = capAlarmOn();
+  if (on && !capAlarmShown && !demo.active) showFlash('LAND SOON');
+  capAlarmShown = on;
+}
+
 function stepPhysics(dt: number): void {
   world.collision.broadphase(quad.pos, 3 + quad.vel.length() * dt * 2);
   let acc = dt;
@@ -453,6 +466,7 @@ function frame(now: number): void {
     stepPhysics(dt);
     if (quad.armed) flightTime += dt;
     measureHover(dt);
+    checkCapAlarm();
     updateRecovery(dt);
   }
   tutorial.update(dt, running);
@@ -524,6 +538,8 @@ function frame(now: number): void {
     voltage: b.voltage,
     cells: b.cells,
     cellFiltered: b.vFiltered / b.cells,
+    remainingPct: settings.osd.batteryPct ? (1 - b.usedAh / b.capacityAh) * 100 : null,
+    capAlarm: capAlarmOn(),
     mAh: b.usedAh * 1000,
     current: b.current,
     batteryEnabled: quad.batteryEnabled,

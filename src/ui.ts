@@ -1118,6 +1118,15 @@ export class SettingsUI {
         (x) => (this.s.osd.speedUnit = x),
         () => this.D.osd.speedUnit,
       ),
+      el('h3', { textContent: 'バッテリー' }),
+      this.checkbox('残量 %', () => this.s.osd.batteryPct, (x) => (this.s.osd.batteryPct = x), () => this.D.osd.batteryPct),
+      el('p', { className: 'hint', textContent: '使った mAh から計算した残量を、10 目盛りのバーと % で表示します（Betaflight OSD の「Battery usage」に相当）。負荷で上下する電圧より安定した目安になります。' }),
+      this.slider('消費 mAh 警告', 0, 1500, 50, () => this.s.osd.capAlarmMah, (x) => (this.s.osd.capAlarmMah = x), (x) => (x > 0 ? `${x} mAh` : 'オフ'), () => this.D.osd.capAlarmMah),
+      el('p', {
+        className: 'hint',
+        textContent:
+          '使った mAh がこの値に達すると「LAND SOON」を表示します（初期値 1,200 mAh = 容量 1,500 mAh の 80%）。実機でも、電圧の警告（LOW BATTERY 3.5 V / LAND NOW 3.3 V）は電池を守るための最後の線で、着陸の目安には使った mAh を見るのが一般的です。0 でオフ。',
+      }),
       el('h3', { textContent: '練習用' }),
       this.checkbox('スティック位置を表示', () => m.showSticks, (x) => (m.showSticks = x), () => this.D.sim.showSticks),
     ]);

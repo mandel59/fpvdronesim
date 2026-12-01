@@ -131,6 +131,10 @@ export interface Settings {
     vSpeed: boolean;
     /** horizontal speed unit */
     speedUnit: SpeedUnit;
+    /** battery remaining % (from the mAh drawn) */
+    batteryPct: boolean;
+    /** consumed-capacity alarm (mAh), 0 = off */
+    capAlarmMah: number;
   };
   video: {
     /** electronic image stabilization of the FPV camera */
@@ -297,6 +301,8 @@ export function defaultSettings(): Settings {
       hSpeed: true,
       vSpeed: true,
       speedUnit: 'kmh',
+      batteryPct: true,
+      capAlarmMah: 1200,
     },
     video: {
       stabilizer: 'off',

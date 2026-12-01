@@ -16,6 +16,10 @@ export interface HudInfo {
   cells: number;
   /** FC-filtered average cell voltage, used for the warnings (raw voltage dips on every punch-out) */
   cellFiltered: number;
+  /** remaining charge from the mAh drawn (0..100), or null to hide */
+  remainingPct: number | null;
+  /** consumed-capacity alarm reached (LAND SOON) */
+  capAlarm: boolean;
   mAh: number;
   current: number;
   batteryEnabled: boolean;
@@ -238,8 +242,31 @@ export class Hud {
       // one decimal below 10 A: the ~0.5 A of FC / VTX / camera at rest would otherwise read "1A"
       const amps = h.current < 9.95 ? h.current.toFixed(1) : h.current.toFixed(0);
       this.text(`${amps}A ${h.mAh.toFixed(0)}mAh`, W - pad, pad + line, 'right', 16, '#ddd');
+      // remaining charge from the mAh drawn: steadier than the voltage, which sags with the load
+      let row = 2;
+      if (h.remainingPct !== null) {
+        const pct = Math.max(0, Math.round(h.remainingPct));
+        // like Betaflight's "battery usage" element: a 10-segment gauge of the capacity left, plus the %
+        const y = pad + line * row++;
+        this.text(`${pct}%`, W - pad, y, 'right', 16, '#fff');
+        const g = this.ctx;
+        const seg = 7 * k, gap = 1.5 * k, segs = 10, bh = 9 * k;
+        const x1 = W - pad - 40 * k; // right edge of the gauge, left of the "100%" field
+        const x0 = x1 - segs * seg - (segs - 1) * gap;
+        const filled = Math.ceil(Math.min(100, pct) / 10);
+        g.lineWidth = 3 * this.scale;
+        g.strokeStyle = 'rgba(0,0,0,0.85)';
+        for (let i = 0; i < segs; i++) {
+          const x = x0 + i * (seg + gap);
+          g.strokeRect(x, y - bh / 2, seg, bh);
+          g.fillStyle = i < filled ? '#fff' : 'rgba(255,255,255,0.25)';
+          g.fillRect(x, y - bh / 2, seg, bh);
+        }
+      }
+      // warnings: mAh alarm first (land with margin), then the voltage ones (protect the pack)
       if (cell < BATT_MIN_CELL) this.text('LAND NOW', W / 2, H / 2 + 34 * k, 'center', 30, blink ? '#f44' : '#fff');
-      else if (low) this.text('LOW BATTERY', W - pad, pad + line * 2, 'right', 16, blink ? '#f44' : '#fff');
+      else if (low) this.text('LOW BATTERY', W - pad, pad + line * row++, 'right', 16, blink ? '#f44' : '#fff');
+      if (h.capAlarm && cell >= BATT_MIN_CELL) this.text('LAND SOON', W - pad, pad + line * row++, 'right', 16, blink ? '#fc6' : '#fff');
     } else {
       this.text('BATT ∞', W - pad, pad, 'right', 18);
     }
