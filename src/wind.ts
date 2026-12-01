@@ -199,7 +199,16 @@ export function solveWindGrid(course: Course, from: number, h = 2, stats?: Solve
 
   // ---- solid cells
   const solid = new Uint8Array(N);
+  // Line-like things (posts, poles, pipes, beams: thin in two directions) are left out: on a 2 m grid
+  // they would turn into 2 m wide pillars and walls of still air, while in reality the air streams
+  // past them. Walls and floors (thin in one direction only) do block it and stay.
+  const lineLike = (it: SceneryItem) => {
+    if (it.kind === 'cyl') return it.r < 0.4;
+    const dims = [it.w, it.h, it.d].sort((a, b) => a - b);
+    return dims[1] < 0.8;
+  };
   for (const it of items) {
+    if (lineLike(it)) continue;
     const f = footprint(it);
     const y0 = it.y0, y1 = f.top;
     const i0 = Math.max(0, Math.floor((f.x0 - x0) / h)), i1 = Math.min(nx - 1, Math.floor((f.x1 - x0) / h));
