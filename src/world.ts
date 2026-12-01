@@ -10,6 +10,8 @@ import { addGateColliders, BAR, buildGates, courseStart, GATE_H, gateParts } fro
 
 export interface World {
   course: Course;
+  /** everything built for this course (removed by disposeWorld) */
+  root: THREE.Group;
   collision: CollisionWorld;
   gates: Gate[];
   gateMeshes: THREE.MeshStandardMaterial[];
@@ -186,7 +188,7 @@ const MEADOW_KEEP_OUT: [number, number, number][] = [
 const SEA_Z = 70;
 
 /** Factory decoration without collision: sea, quay edge, road markings, hall floor and lights. */
-function addFactoryDecor(scene: THREE.Scene, rnd: () => number): void {
+function addFactoryDecor(scene: THREE.Object3D, rnd: () => number): void {
   // painted on the ground: drawn in front of it by depth offset rather than by height, which
   // z-fights in the distance; layer 2 (lines) goes over layer 1 (floors, stains)
   const flats = new MeshBatch({ cast: false, receive: true });
@@ -269,6 +271,10 @@ function distToSegment(px: number, pz: number, ax: number, az: number, bx: numbe
  * clear of the course line).
  */
 export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, course: Course): World {
+  // everything of this course goes under one group, so switching courses can drop it in one go
+  const root = new THREE.Group();
+  root.name = 'world';
+  scene.add(root);
   const collision = new CollisionWorld();
   const rnd = mulberry32(1234);
 
@@ -284,12 +290,12 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
   if (u.cloudCoverage) u.cloudCoverage.value = 0.25;
   if (u.cloudDensity) u.cloudDensity.value = 0.3;
   u.sunPosition.value.copy(sunDir);
-  scene.add(sky);
+  root.add(sky);
   scene.fog = new THREE.Fog(0xb8cbe0, 120, 1500);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.6;
 
-  scene.add(new THREE.HemisphereLight(0xcfe3ff, 0x4a5a3a, 1.4));
+  root.add(new THREE.HemisphereLight(0xcfe3ff, 0x4a5a3a, 1.4));
   const sun = new THREE.DirectionalLight(0xfff1dd, 3.2);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
@@ -300,7 +306,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
   sc.far = 400;
   sun.shadow.bias = -0.0005;
   sun.shadow.normalBias = 0.03;
-  scene.add(sun, sun.target);
+  root.add(sun, sun.target);
 
   // ---------------- ground
   const paved = course.surface === 'paved';
@@ -317,7 +323,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
   ground.rotation.x = -Math.PI / 2;
   ground.position.z = landEnd - landDepth / 2;
   ground.receiveShadow = true;
-  scene.add(ground);
+  root.add(ground);
 
   // start pad
   const start = courseStart(course);
@@ -327,11 +333,11 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
   );
   pad.position.set(start.pos.x, 0.0, start.pos.z);
   pad.receiveShadow = true;
-  scene.add(pad);
+  root.add(pad);
   const padMark = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.05, 32), new THREE.MeshBasicMaterial({ color: 0xffcc00 }));
   padMark.rotation.x = -Math.PI / 2;
   padMark.position.set(start.pos.x, 0.007, start.pos.z);
-  scene.add(padMark);
+  root.add(padMark);
 
   // ---------------- gates
   const gates = buildGates(course);
@@ -353,9 +359,9 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
     }
     const plate = numberSprite(i + 1);
     plate.position.set(0, GATE_H / 2 + BAR + 0.45, 0).applyMatrix4(gm);
-    scene.add(plate);
+    root.add(plate);
   });
-  gateBatch.flush(scene);
+  gateBatch.flush(root);
   // ---------------- scenery: buildings & structures (data in scenery.ts, shared with the colliders)
   const items = sceneryItems(course);
   addSceneryColliders(collision, items);
@@ -366,8 +372,8 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
     if (it.kind === 'box') sceneryBatch.add(unitBox, mats[it.mat], it.x, it.y0 + it.h / 2, it.z, 0, it.yaw, 0, it.w, it.h, it.d);
     else sceneryBatch.add(unitCyl, mats[it.mat], it.x, (it.y0 + it.y1) / 2, it.z, 0, 0, 0, it.r, it.y1 - it.y0, it.r);
   }
-  sceneryBatch.flush(scene);
-  if (course.scenery === 'factory') addFactoryDecor(scene, rnd);
+  sceneryBatch.flush(root);
+  if (course.scenery === 'factory') addFactoryDecor(root, rnd);
 
   // ---------------- trees (instanced): a forest around the meadow, a few planted ones at the factory
   const trunks: THREE.Matrix4[] = [];
@@ -424,7 +430,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
   });
   crownMesh.castShadow = true;
   crownMesh.receiveShadow = true;
-  scene.add(trunkMesh, crownMesh);
+  root.add(trunkMesh, crownMesh);
 
   // ---------------- distant hills (horizon reference)
   const hillMat = new THREE.MeshStandardMaterial({ color: factory ? 0x66745e : 0x5d7448, roughness: 1, flatShading: true });
@@ -438,7 +444,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
     const h = 30 + rnd() * 90;
     hills.add(hillCone, hillMat, Math.cos(ang) * dist, h / 2 - 2, Math.sin(ang) * dist, 0, rnd() * 6, 0, r, h, r);
   }
-  hills.flush(scene);
+  hills.flush(root);
 
   // marker cones along the track
   const coneMat = new THREE.MeshStandardMaterial({ color: 0xff7a1a, roughness: 0.6 });
@@ -448,7 +454,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
     const a = pts[i], b = pts[(i + 1) % n];
     for (let t = 0.25; t < 1; t += 0.25) cones.add(coneGeo, coneMat, a[0] + (b[0] - a[0]) * t, 0.25, a[1] + (b[1] - a[1]) * t);
   }
-  cones.flush(scene);
+  cones.flush(root);
 
   // windsocks: a striped cone on a swivel at the top of each pole (the poles are scenery)
   const windsocks: THREE.Object3D[] = [];
@@ -470,12 +476,12 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
     const sock = new THREE.Mesh(sockGeo, sockMat);
     sock.castShadow = true;
     pivot.add(sock);
-    scene.add(pivot);
+    root.add(pivot);
     windsocks.push(pivot);
   }
 
   const pilot = new THREE.Vector3(course.pilot.x, course.pilot.y, course.pilot.z);
-  return { course, collision, gates, gateMeshes, start, pilot, sun, sky, sunDir, windsocks };
+  return { course, root, collision, gates, gateMeshes, start, pilot, sun, sky, sunDir, windsocks };
 }
 
 function numberSprite(num: number): THREE.Sprite {
@@ -539,4 +545,22 @@ export function updateWindsocks(w: World, wind: WindModel, t: number): void {
     pivot.rotation.z = -(1 - lift) * 1.45;
     pivot.rotation.order = 'YZX';
   });
+}
+
+/** Removes a course's world from the scene and frees its GPU resources. */
+export function disposeWorld(scene: THREE.Scene, w: World): void {
+  scene.remove(w.root);
+  const mats = new Set<THREE.Material>();
+  w.root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (m.geometry) m.geometry.dispose();
+    const mat = m.material as THREE.Material | THREE.Material[] | undefined;
+    if (Array.isArray(mat)) mat.forEach((x) => mats.add(x));
+    else if (mat) mats.add(mat);
+    if ((o as THREE.DirectionalLight).isDirectionalLight) (o as THREE.DirectionalLight).shadow.dispose();
+  });
+  for (const m of mats) {
+    for (const v of Object.values(m)) if (v && (v as THREE.Texture).isTexture) (v as THREE.Texture).dispose();
+    m.dispose();
+  }
 }

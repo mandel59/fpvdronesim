@@ -5,6 +5,6 @@ import { solveWindGrid } from './wind';
 
 self.onmessage = (e: MessageEvent<{ courseId: string; from: number }>) => {
   const { courseId, from } = e.data;
-  const g = solveWindGrid(courseById(courseId), from).toMessage();
-  (self as unknown as Worker).postMessage(g, [g.u.buffer, g.v.buffer, g.w.buffer, g.sig.buffer]);
+  const grid = solveWindGrid(courseById(courseId), from).toMessage();
+  (self as unknown as Worker).postMessage({ courseId, grid }, [grid.u.buffer, grid.v.buffer, grid.w.buffer, grid.sig.buffer]);
 };

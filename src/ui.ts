@@ -200,6 +200,8 @@ export class SettingsUI {
   root: HTMLElement;
   open = false;
   onStartTutorial: (course?: 'angle' | 'acro') => void = () => {};
+  /** the course was changed (the app rebuilds the world in place) */
+  onCourseChange: (id: string) => void = () => {};
   onStartDemo: () => void = () => {};
   /** best lap on a course (seconds, Infinity when none), provided by the app */
   bestLap: (courseId: string) => number = () => Infinity;
@@ -373,10 +375,9 @@ export class SettingsUI {
         // in place: controls keep references to nested objects (rates, fc, quad, ...)
         replaceInPlace(this.s as unknown as Record<string, unknown>, defaultSettings() as unknown as Record<string, unknown>);
         if (this.s.courseId !== courseBefore) {
-          // a different course needs a new world
-          saveSettings(this.s);
-          location.reload();
-          return;
+          const id = this.s.courseId;
+          this.s.courseId = courseBefore;
+          this.onCourseChange(id);
         }
         this.refreshAll();
         this.changed();
@@ -1133,7 +1134,7 @@ export class SettingsUI {
     ]);
   }
 
-  /** Course choice and information. Switching rebuilds the world, so the page reloads. */
+  /** Course choice and information. Switching rebuilds the world in place. */
   private buildCourse(): HTMLElement {
     const page = el('div');
     page.append(
@@ -1143,13 +1144,11 @@ export class SettingsUI {
         () => this.s.courseId,
         (id) => {
           if (id === this.s.courseId) return;
-          this.s.courseId = id;
-          saveSettings(this.s);
-          location.reload();
+          this.onCourseChange(id);
+          this.refreshAll(); // course info, wind defaults
         },
         () => DEFAULT_COURSE_ID,
       ),
-      el('p', { className: 'hint', textContent: 'コースを切り替えると、ページを再読み込みして新しいコースを読み込みます。' }),
     );
     const info = el('table', { className: 'help' });
     page.append(info);

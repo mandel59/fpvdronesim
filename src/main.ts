@@ -17,7 +17,7 @@ import { fcThrottle, fcThrottleInverse } from './fc';
 import { FLIGHT_MODES, loadSettings, saveSettings, STD_BUTTON_NAMES, type ButtonAction, type FlightMode, type ViewMode } from './settings';
 import { Tutorial, type TutorialCourseId } from './tutorial';
 import { SettingsUI } from './ui';
-import { buildWorld, highlightGates, updateWindsocks, updateWorld } from './world';
+import { buildWorld, disposeWorld, highlightGates, updateWindsocks, updateWorld } from './world';
 import { indoorZones } from './scenery';
 import { configureWind, effectiveWind, WindGrid, WindModel, type WindGridMessage } from './wind';
 
@@ -34,8 +34,8 @@ renderer.shadowMap.type = THREE.PCFShadowMap;
 document.getElementById('app')!.append(renderer.domElement);
 const scene = new THREE.Scene();
 // the course decides the world, gates, start, pilot spot and elevation (air density)
-const course = courseById(settings.courseId);
-const world = buildWorld(scene, renderer, course);
+let course = courseById(settings.courseId);
+let world = buildWorld(scene, renderer, course);
 const bestLaps = new BestLaps(localStorage);
 
 const quad = new Quad();
@@ -43,20 +43,23 @@ const quad = new Quad();
 const wind = new WindModel();
 quad.wind = wind;
 let windWorker: Worker | null = null;
-let windPending = NaN;
-/** (Re)configures the wind; asks the worker for a new field when the direction changes. */
+/** course/direction of the field the worker is solving now ('' = none) */
+let windPending = '';
+/** (Re)configures the wind; asks the worker for a new field when the course or direction changes. */
 function applyWind(): void {
   const spec = effectiveWind(course.wind, settings.wind);
   configureWind(wind, spec, indoorZones(course));
-  if (wind.grid || windPending === spec.from || spec.speed <= 0) return;
+  const key = `${course.id}/${spec.from}`;
+  if (wind.grid || windPending === key || spec.speed <= 0) return;
   windWorker ??= new Worker(new URL('./windWorker.ts', import.meta.url), { type: 'module' });
-  windWorker.onmessage = (e: MessageEvent<WindGridMessage>) => {
-    windPending = NaN;
-    const g = WindGrid.fromMessage(e.data);
-    if (g.from === wind.from) wind.grid = g;
-    else applyWind(); // the direction changed while it was solving
+  windWorker.onmessage = (e: MessageEvent<{ courseId: string; grid: WindGridMessage }>) => {
+    const g = WindGrid.fromMessage(e.data.grid);
+    if (windPending === `${e.data.courseId}/${g.from}`) windPending = '';
+    // a field for another course or direction (changed while it was solving) is dropped
+    if (e.data.courseId === course.id && g.from === wind.from) wind.grid = g;
+    else applyWind();
   };
-  windPending = spec.from;
+  windPending = key;
   windWorker.postMessage({ courseId: course.id, from: spec.from });
 }
 const model = createDroneModel(quad.arm);
@@ -159,7 +162,9 @@ const demo = new DemoMode({
   quad,
   race,
   input,
-  gates: world.gates,
+  get gates() {
+    return world.gates;
+  },
   resetDrone,
   flash: showFlash,
   throttleToStick: (out) => fcThrottleInverse(out, settings.fc),
@@ -176,6 +181,28 @@ function startTutorial(course?: TutorialCourseId): void {
   demo.stop();
   tutorial.start(course);
 }
+/**
+ * Switches to another course in place: a new world, gates, records and wind, the drone back on the
+ * new pad. The settings menu stays open.
+ */
+function switchCourse(id: string): void {
+  const next = courseById(id);
+  if (next.id === course.id) return;
+  demo.stop(); // (restores the pilot's best of the course it was flying)
+  disposeWorld(scene, world);
+  course = next;
+  settings.courseId = course.id;
+  world = buildWorld(scene, renderer, course);
+  race.gates = world.gates;
+  race.best = bestLaps.get(course.id);
+  wind.grid = null; // the old field belongs to the old buildings
+  applySettings(); // elevation, ground cover, wind, shadows
+  resetDrone();
+  chaseHeading.reset(quad.q);
+  if (import.meta.env.DEV) Object.assign(window, { __sim: { ...(window as unknown as { __sim: object }).__sim, world } });
+}
+ui.onCourseChange = switchCourse;
+
 ui.onStartTutorial = (course) => {
   ui.toggle(false);
   startTutorial(course);
