@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CollisionWorld, cylCollider, sphereCollider } from './collision';
 import { addSceneryColliders, FACTORY, sceneryFootprints, sceneryItems, type SceneryMaterial } from './scenery';
 import type { Gate } from './race';
@@ -16,6 +17,52 @@ export interface World {
   sun: THREE.DirectionalLight;
   sky: Sky;
   sunDir: THREE.Vector3;
+}
+
+/**
+ * Collects static shapes and draws all those sharing a material as one merged mesh: hundreds of
+ * boxes cost one draw call per material instead of one each (twice, with the shadow pass).
+ */
+class MeshBatch {
+  private parts = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  private readonly m = new THREE.Matrix4();
+  private readonly q = new THREE.Quaternion();
+  private readonly e = new THREE.Euler();
+  private readonly p = new THREE.Vector3();
+  private readonly sc = new THREE.Vector3();
+
+  constructor(private shadows: { cast: boolean; receive: boolean }) {}
+
+  /** Adds geo (copied) placed by a matrix. */
+  addMatrix(geo: THREE.BufferGeometry, mat: THREE.Material, matrix: THREE.Matrix4): void {
+    let list = this.parts.get(mat);
+    if (!list) this.parts.set(mat, (list = []));
+    // non-indexed copies so every shape merges with every other regardless of how it was built
+    const g = (geo.index ? geo.toNonIndexed() : geo.clone()).applyMatrix4(matrix);
+    for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal' && name !== 'uv') g.deleteAttribute(name);
+    list.push(g);
+  }
+
+  /** Adds geo at a position, rotation (x, y, z Euler) and scale. */
+  add(geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1): void {
+    this.q.setFromEuler(this.e.set(rx, ry, rz));
+    this.addMatrix(geo, mat, this.m.compose(this.p.set(x, y, z), this.q, this.sc.set(sx, sy, sz)));
+  }
+
+  /** Builds one mesh per material into the scene. */
+  flush(scene: THREE.Object3D): void {
+    for (const [mat, list] of this.parts) {
+      const merged = mergeGeometries(list, false);
+      for (const g of list) g.dispose();
+      if (!merged) continue;
+      const mesh = new THREE.Mesh(merged, mat);
+      mesh.castShadow = this.shadows.cast;
+      mesh.receiveShadow = this.shadows.receive;
+      mesh.matrixAutoUpdate = false;
+      scene.add(mesh);
+    }
+    this.parts.clear();
+  }
 }
 
 function mulberry32(seed: number) {
@@ -139,14 +186,20 @@ const SEA_Z = 70;
 function addFactoryDecor(scene: THREE.Scene, rnd: () => number): void {
   // painted on the ground: drawn in front of it by depth offset rather than by height, which
   // z-fights in the distance; layer 2 (lines) goes over layer 1 (floors, stains)
-  const flat = (x: number, z: number, w: number, d: number, color: number, y = 0.006, yaw = 0, layer = 2) => {
-    const mat = new THREE.MeshLambertMaterial({ color, polygonOffset: true, polygonOffsetFactor: -2 * layer, polygonOffsetUnits: -4 * layer });
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat);
-    m.rotation.set(-Math.PI / 2, 0, yaw);
-    m.position.set(x, y, z);
-    m.receiveShadow = true;
-    scene.add(m);
-    return m;
+  const flats = new MeshBatch({ cast: false, receive: true });
+  const solids = new MeshBatch({ cast: true, receive: true });
+  const glows = new MeshBatch({ cast: false, receive: false });
+  const flatMats = new Map<string, THREE.MeshLambertMaterial>();
+  const unitPlane = new THREE.PlaneGeometry(1, 1);
+  const flat = (x: number, z: number, w: number, d: number, color: number, y = 0.006, yaw = 0, layer = 2, opacity = 1) => {
+    const key = `${color}/${layer}/${opacity}`;
+    let mat = flatMats.get(key);
+    if (!mat) {
+      mat = new THREE.MeshLambertMaterial({ color, polygonOffset: true, polygonOffsetFactor: -2 * layer, polygonOffsetUnits: -4 * layer });
+      if (opacity < 1) (mat.transparent = true), (mat.opacity = opacity), (mat.depthWrite = false);
+      flatMats.set(key, mat);
+    }
+    flats.add(unitPlane, mat, x, y, z, -Math.PI / 2, 0, yaw, w, d, 1);
   };
   // the sea beyond the quay
   const sea = new THREE.Mesh(
@@ -160,12 +213,7 @@ function addFactoryDecor(scene: THREE.Scene, rnd: () => number): void {
   // bollards along the quay (low, decorative)
   const bollardMat = new THREE.MeshStandardMaterial({ color: 0x303438, roughness: 0.6, metalness: 0.4 });
   const bollard = new THREE.CylinderGeometry(0.25, 0.3, 0.6, 10);
-  for (let x = -150; x <= 150; x += 15) {
-    const b = new THREE.Mesh(bollard, bollardMat);
-    b.position.set(x, 0.3, SEA_Z - 2);
-    b.castShadow = true;
-    scene.add(b);
-  }
+  for (let x = -150; x <= 150; x += 15) solids.add(bollard, bollardMat, x, 0.3, SEA_Z - 2);
   const { A, B, galleryZ: gz, galleryRoof: gr, mezzanine: mz } = FACTORY;
   // painted floors in the halls, with yellow walkway lines
   flat((A.x0 + A.x1) / 2, (A.z0 + A.z1) / 2, A.x1 - A.x0 - 0.4, A.z1 - A.z0 - 0.4, 0x5d7f6a, 0.004, 0, 1);
@@ -178,18 +226,13 @@ function addFactoryDecor(scene: THREE.Scene, rnd: () => number): void {
   for (let i = 0; i < 8; i++) flat(-90 + i * 3, 46, 0.15, 5, 0xe8e8e0);
   // oil stains and patches
   for (let i = 0; i < 40; i++) {
-    const m = flat((rnd() - 0.5) * 240, (rnd() - 0.5) * 160 - 30, 1 + rnd() * 4, 1 + rnd() * 3, rnd() < 0.5 ? 0x4e4c48 : 0x6a6862, 0.005, rnd() * 3, 1);
-    (m.material as THREE.MeshLambertMaterial).transparent = true;
-    (m.material as THREE.MeshLambertMaterial).opacity = 0.5;
+    const x = (rnd() - 0.5) * 240, z = (rnd() - 0.5) * 160 - 30, w = 1 + rnd() * 4, d = 1 + rnd() * 3;
+    flat(x, z, w, d, rnd() < 0.5 ? 0x4e4c48 : 0x6a6862, 0.005, rnd() * 3, 1, 0.5);
   }
   // light panels under the roofs and in the gallery
   const lamp = new THREE.MeshBasicMaterial({ color: 0xfff6dc });
   const panel = new THREE.BoxGeometry(3, 0.08, 0.5);
-  const lampAt = (x: number, y: number, z: number) => {
-    const p = new THREE.Mesh(panel, lamp);
-    p.position.set(x, y, z);
-    scene.add(p);
-  };
+  const lampAt = (x: number, y: number, z: number) => glows.add(panel, lamp, x, y, z);
   for (let x = A.x0 + 8; x < A.x1 - 4; x += 12) for (const z of [-60, -72, -88, -102]) lampAt(x, A.h - 0.2, z);
   for (let x = mz.x0 + 4; x < mz.x1; x += 8) lampAt(x, A.h - 0.2, -96);
   for (let x = B.x0 + 8; x < B.x1 - 4; x += 12) for (const z of [-108, -96, -84, -74]) lampAt(x, B.h - 0.2, z);
@@ -205,10 +248,10 @@ function addFactoryDecor(scene: THREE.Scene, rnd: () => number): void {
   bulb((A.x1 + B.x0) / 2, gr - 0.6, gz, 60, 30);
   for (const x of [25, 55]) bulb(x, B.h - 1.5, -95, 220, 50);
   // crane hook under the bridge
-  const hook = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.8, 1.2), new THREE.MeshStandardMaterial({ color: 0xe0b020, roughness: 0.6 }));
-  hook.position.set(-66, 11.6, -62);
-  hook.castShadow = true;
-  scene.add(hook);
+  solids.add(new THREE.BoxGeometry(0.8, 0.8, 1.2), new THREE.MeshStandardMaterial({ color: 0xe0b020, roughness: 0.6 }), -66, 11.6, -62);
+  flats.flush(scene);
+  solids.flush(scene);
+  glows.flush(scene);
 }
 
 function distToSegment(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
@@ -293,42 +336,34 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
   const gateMeshes: THREE.MeshStandardMaterial[] = [];
   const postMat = new THREE.MeshStandardMaterial({ color: 0x555a60, roughness: 0.6, metalness: 0.4 });
   const n = course.gates.length;
+  // each gate's frame is one mesh (its own material lights up as the next gate); all legs are one
+  const gateBatch = new MeshBatch({ cast: true, receive: false });
+  const unitBox = new THREE.BoxGeometry(1, 1, 1);
+  const gm = new THREE.Matrix4(), lm = new THREE.Matrix4();
   gates.forEach((g, i) => {
     const mat = new THREE.MeshStandardMaterial({ color: i === 0 ? 0xffffff : 0xff6a00, roughness: 0.5, emissive: 0x000000 });
     gateMeshes.push(mat);
-    const grp = new THREE.Group();
-    grp.position.copy(g.center);
-    grp.rotation.y = g.yaw;
+    gm.makeRotationY(g.yaw).setPosition(g.center);
     for (const p of gateParts(g)) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(p.w, p.h, p.d), p.leg ? postMat : mat);
-      m.position.set(p.x, p.y, 0);
-      m.castShadow = true;
-      grp.add(m);
+      lm.makeScale(p.w, p.h, p.d).setPosition(p.x, p.y, 0).premultiply(gm);
+      gateBatch.addMatrix(unitBox, p.leg ? postMat : mat, lm);
     }
     const plate = numberSprite(i + 1);
-    plate.position.set(0, GATE_H / 2 + BAR + 0.45, 0);
-    grp.add(plate);
-    scene.add(grp);
+    plate.position.set(0, GATE_H / 2 + BAR + 0.45, 0).applyMatrix4(gm);
+    scene.add(plate);
   });
+  gateBatch.flush(scene);
   // ---------------- scenery: buildings & structures (data in scenery.ts, shared with the colliders)
   const items = sceneryItems(course);
   addSceneryColliders(collision, items);
   const mats = sceneryMaterials();
-  const unitBox = new THREE.BoxGeometry(1, 1, 1);
   const unitCyl = new THREE.CylinderGeometry(1, 1, 1, 24);
+  const sceneryBatch = new MeshBatch({ cast: true, receive: true });
   for (const it of items) {
-    const m = new THREE.Mesh(it.kind === 'box' ? unitBox : unitCyl, mats[it.mat]);
-    if (it.kind === 'box') {
-      m.position.set(it.x, it.y0 + it.h / 2, it.z);
-      m.scale.set(it.w, it.h, it.d);
-      m.rotation.y = it.yaw;
-    } else {
-      m.position.set(it.x, (it.y0 + it.y1) / 2, it.z);
-      m.scale.set(it.r, it.y1 - it.y0, it.r);
-    }
-    m.castShadow = m.receiveShadow = true;
-    scene.add(m);
+    if (it.kind === 'box') sceneryBatch.add(unitBox, mats[it.mat], it.x, it.y0 + it.h / 2, it.z, 0, it.yaw, 0, it.w, it.h, it.d);
+    else sceneryBatch.add(unitCyl, mats[it.mat], it.x, (it.y0 + it.y1) / 2, it.z, 0, 0, 0, it.r, it.y1 - it.y0, it.r);
   }
+  sceneryBatch.flush(scene);
   if (course.scenery === 'factory') addFactoryDecor(scene, rnd);
 
   // ---------------- trees (instanced): a forest around the meadow, a few planted ones at the factory
@@ -390,30 +425,27 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
 
   // ---------------- distant hills (horizon reference)
   const hillMat = new THREE.MeshStandardMaterial({ color: factory ? 0x66745e : 0x5d7448, roughness: 1, flatShading: true });
+  const hills = new MeshBatch({ cast: false, receive: false });
+  const hillCone = new THREE.ConeGeometry(1, 1, 9, 1);
   for (let i = 0; i < 46; i++) {
     const ang = (i / 46) * Math.PI * 2 + rnd() * 0.1;
     if (factory && Math.sin(ang) > 0.2) continue; // open sea to the south
     const dist = 650 + rnd() * 350;
     const r = 80 + rnd() * 140;
     const h = 30 + rnd() * 90;
-    const hill = new THREE.Mesh(new THREE.ConeGeometry(r, h, 9, 1), hillMat);
-    hill.position.set(Math.cos(ang) * dist, h / 2 - 2, Math.sin(ang) * dist);
-    hill.rotation.y = rnd() * 6;
-    scene.add(hill);
+    hills.add(hillCone, hillMat, Math.cos(ang) * dist, h / 2 - 2, Math.sin(ang) * dist, 0, rnd() * 6, 0, r, h, r);
   }
+  hills.flush(scene);
 
   // marker cones along the track
   const coneMat = new THREE.MeshStandardMaterial({ color: 0xff7a1a, roughness: 0.6 });
   const coneGeo = new THREE.ConeGeometry(0.18, 0.5, 12);
+  const cones = new MeshBatch({ cast: true, receive: false });
   for (let i = 0; i < n; i++) {
     const a = pts[i], b = pts[(i + 1) % n];
-    for (let t = 0.25; t < 1; t += 0.25) {
-      const c = new THREE.Mesh(coneGeo, coneMat);
-      c.position.set(a[0] + (b[0] - a[0]) * t, 0.25, a[1] + (b[1] - a[1]) * t);
-      c.castShadow = true;
-      scene.add(c);
-    }
+    for (let t = 0.25; t < 1; t += 0.25) cones.add(coneGeo, coneMat, a[0] + (b[0] - a[0]) * t, 0.25, a[1] + (b[1] - a[1]) * t);
   }
+  cones.flush(scene);
 
   const pilot = new THREE.Vector3(course.pilot.x, course.pilot.y, course.pilot.z);
   return { course, collision, gates, gateMeshes, start, pilot, sun, sky, sunDir };
