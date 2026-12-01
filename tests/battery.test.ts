@@ -67,6 +67,30 @@ describe('energy limits', () => {
     expect(lateCurrent).toBeLessThan(firstCurrent); // current falls with the voltage
   });
 
+  it('hover current depends on the weight, not on how powerful the motors are', () => {
+    const hoverAmps = (twr: number, mass = 0.65) => {
+      let lo = 0, hi = 1;
+      for (let k = 0; k < 16; k++) {
+        const m = (lo + hi) / 2;
+        const q = new Quad({ turbulence: 0, battery: true, twr, mass });
+        q.reset(new Vector3(0, 50, 0), 0);
+        q.armed = true;
+        for (let i = 0; i < 400; i++) q.step(0.001, m, new Vector3(), null);
+        if (q.vel.y > 0) hi = m;
+        else lo = m;
+      }
+      const q = new Quad({ turbulence: 0, battery: true, twr, mass });
+      q.reset(new Vector3(0, 50, 0), 0);
+      q.armed = true;
+      for (let i = 0; i < 400; i++) q.step(0.001, lo, new Vector3(), null);
+      return q.battery.current;
+    };
+    const a4 = hoverAmps(4), a7 = hoverAmps(7), a10 = hoverAmps(10);
+    expect(Math.abs(a4 - a7) / a7).toBeLessThan(0.1);
+    expect(Math.abs(a10 - a7) / a7).toBeLessThan(0.1);
+    expect(hoverAmps(7, 0.9)).toBeGreaterThan(a7 * 1.3); // heavier costs more
+  });
+
   it('hovers on a realistic current', () => {
     const q = new Quad({ turbulence: 0, battery: true });
     q.reset(new Vector3(0, 50, 0), 0);

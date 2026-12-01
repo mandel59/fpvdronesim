@@ -12,8 +12,13 @@ export const G = 9.81;
 const THRUST_LIN = 0.25;
 /** Voltage at which the max thrust (TWR) is specified. */
 const V_NOMINAL = 15.2;
-/** Current of one motor at full throttle on a nominal-voltage pack (A). */
+/** Current of one motor of the reference quad (650 g, TWR 7: a 5-inch) at full throttle on a
+ * nominal-voltage pack (A). */
 const MOTOR_FULL_AMPS = 25;
+/** Full-throttle thrust of one motor of that reference quad (N). Current is scaled from absolute
+ * thrust against it, so the same weight on the same props costs the same power whatever the motors
+ * could do: a lower-TWR (smaller-motor) quad hovers on the same current and simply tops out lower. */
+const REF_MOTOR_THRUST = (7 * 0.65 * 9.81) / 4;
 
 /**
  * Level-flight speed at which this quad's drag needs exactly `tilt` (rad) of forward lean:
@@ -447,8 +452,9 @@ export class Quad {
     _fb.set(0, 0, 0);
     _tau.set(0, 0, 0);
     // electrical load: power ~ thrust^1.3 (prop + motor efficiency, between ideal 1.5 and real low-load
-    // losses), current = power / voltage. 25 A per motor at full throttle on a nominal-voltage pack,
-    // so the current falls with the voltage instead of staying at 100 A on an empty pack.
+    // losses), current = power / voltage. Thrust is taken in newtons against the reference motor, so
+    // hover current depends on the weight, not on how much spare power the airframe has; and the
+    // current falls with the voltage instead of staying at 100 A on an empty pack.
     const vBatt = this.batteryEnabled ? Math.max(1, this.battery.voltage) : V_NOMINAL;
     let current = 0.5;
     for (let i = 0; i < 4; i++) {
@@ -463,7 +469,7 @@ export class Quad {
       _tau.x += -m.z * t;
       _tau.z += m.x * t;
       _tau.y += m.s * this.yawCoef * t;
-      current += MOTOR_FULL_AMPS * Math.pow((thrustCurve(u) * tMax) / this.maxMotorThrust, 1.3) * (V_NOMINAL / vBatt);
+      current += MOTOR_FULL_AMPS * Math.pow((thrustCurve(u) * tMax) / REF_MOTOR_THRUST, 1.3) * (V_NOMINAL / vBatt);
     }
     if (this.batteryEnabled) this.battery.update(dt, current);
 
