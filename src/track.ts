@@ -16,11 +16,11 @@ const START_HEIGHT = 0.04;
 export function buildGates(course: Course): Gate[] {
   const specs = course.gates;
   const n = specs.length;
-  return specs.map(({ x, z, bottom, hangTo }, i) => {
+  return specs.map(({ x, z, bottom, hangTo, base }, i) => {
     const prev = specs[(i - 1 + n) % n];
     const next = specs[(i + 1) % n];
     const yaw = Math.atan2(-(next.x - prev.x), -(next.z - prev.z));
-    return makeGate(new Vector3(x, bottom + GATE_H / 2 + BAR, z), yaw, GATE_W, GATE_H, hangTo);
+    return makeGate(new Vector3(x, bottom + GATE_H / 2 + BAR, z), yaw, GATE_W, GATE_H, hangTo, base);
   });
 }
 
@@ -54,9 +54,10 @@ export function gateParts(g: Gate): GatePart[] {
     if (rodH > 0.05) for (const sx of [-ow, ow]) parts.push({ x: sx, y: oh + BAR / 2 + rodH / 2, w: 0.05, h: rodH, d: 0.05, leg: true });
     return parts;
   }
-  const legH = g.center.y - oh;
+  // legs down to the floor it stands on (the ground, an upper floor or a window sill)
+  const legH = g.center.y - oh - BAR / 2 - (g.base ?? 0);
   if (legH > 0.05) {
-    for (const sx of [-ow, ow]) parts.push({ x: sx, y: -oh - legH / 2, w: 0.08, h: legH, d: 0.08, leg: true });
+    for (const sx of [-ow, ow]) parts.push({ x: sx, y: -oh - BAR / 2 - legH / 2, w: 0.08, h: legH, d: 0.08, leg: true });
   }
   return parts;
 }

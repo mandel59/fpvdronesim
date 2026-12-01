@@ -13,6 +13,8 @@ export interface GateSpec {
   bottom: number;
   /** hang the gate from a structure at this height (m) instead of standing it on legs */
   hangTo?: number;
+  /** height of the floor its legs stand on (m), for a gate on an upper floor or a sill (default 0) */
+  base?: number;
 }
 
 /** Scenery sets the world builder knows how to make (see scenery.ts / world.ts). */
@@ -67,27 +69,29 @@ export const COURSES: Course[] = [
     id: 'factory',
     name: '臨海工場',
     description:
-      'コンテナヤードのスラロームから工場棟の中を突き抜け、煙突のヘアピン、配管ラックのくぐり、タンクの間の高ゲートからのダイブまで、11 ゲートのテクニカルなコース。',
+      '大きな組立棟と倉庫棟、屋外プラントを行き来する 13 ゲートのコース。シャッターから組立棟に入り、柱の間を抜けて中 2 階の上へ上がり、高窓から渡り廊下（屋根付きのコンベア通路）を通って倉庫棟へ。棚の通路に急降下して外へ出たら、配管ラックの下、サイロの十字の隙間、鉄骨フレームの中段を抜けて、屋外コンベアの下をくぐって戻ります。',
     elevation: 5,
     scenery: 'factory',
     surface: 'paved',
     gates: [
-      { x: -50, z: 2, bottom: 0.3 }, // yard entrance
-      { x: -62, z: -24, bottom: 0.3 }, // container slalom
-      { x: -52, z: -46, bottom: 1 },
-      { x: -30, z: -50, bottom: 1.5 }, // west roller door
-      { x: 0, z: -50, bottom: 4, hangTo: 8.6 }, // hung from the crane girder
-      { x: 30, z: -50, bottom: 1.5 }, // east roller door
-      { x: 64, z: -56, bottom: 0.3 }, // hairpin around the chimney
-      { x: 64, z: -24, bottom: 0.3 },
-      { x: 40, z: -6, bottom: 0.3 }, // under the pipe rack
-      { x: 8, z: -6, bottom: 10 }, // high between the tanks
-      { x: -28, z: 10, bottom: 0.3 }, // after the dive
+      { x: -55, z: -20, bottom: 0.3 }, // yard in front of hall A
+      { x: -75, z: -50, bottom: 1.5 }, // A: roller door
+      { x: -75, z: -75, bottom: 0.5 }, // A: between the columns
+      { x: -69, z: -90, bottom: 5 }, // A: climbing turn towards the mezzanine
+      { x: -46, z: -96, bottom: 8.5, base: 6.2 }, // A: level over the mezzanine
+      { x: -30, z: -96, bottom: 8.5, base: 8 }, // A: high window onto the conveyor gallery
+      { x: 10, z: -96, bottom: 8.5, base: 7.6 }, // into warehouse B at the gallery's end
+      { x: 30, z: -96, bottom: 1 }, // B: down in the rack aisle
+      { x: 60, z: -70, bottom: 1.5 }, // B: loading door
+      { x: 62, z: -45, bottom: 0.3 }, // under the pipe rack
+      { x: 64, z: -8, bottom: 0.3 }, // the cross between the silos
+      { x: 16, z: -8, bottom: 10, base: 8.3 }, // middle level of the steel frame
+      { x: -20, z: 12, bottom: 0.3 }, // under the outdoor conveyor
     ],
     // on the racing line 22 m before gate 1, facing it
-    start: { x: -34.4, z: 17.6, yaw: 0.785 },
-    // behind and to the right of the pad, at the edge of the yard
-    pilot: { x: -29.5, y: 1.7, z: 18.3 },
+    start: { x: -40.4, z: -3.5, yaw: 0.725 },
+    // to the left of the pad, clear of the line in from the last gate
+    pilot: { x: -42.9, y: 1.7, z: 2.7 },
   },
 ];
 

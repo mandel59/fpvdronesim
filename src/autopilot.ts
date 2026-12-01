@@ -85,7 +85,9 @@ export class Autopilot {
 
   constructor(opts: Partial<AutopilotOptions> = {}) {
     // tuned in simulation: 18 m/s is reliable; around 22 m/s it starts to clip the first gate
-    this.opts = { maxSpeed: 18, latAccel: 12, accel: 10, decel: 12, ...opts };
+    // decel: what the drone really manages while also turning or climbing (planning with more
+    // makes it arrive at corners too fast and run wide)
+    this.opts = { maxSpeed: 18, latAccel: 12, accel: 10, decel: 7, ...opts };
   }
 
   /** Top speed on the straights (m/s); the path's speed profile is rebuilt with it. */
@@ -316,7 +318,9 @@ export class Autopilot {
     const err = this._acc.subVectors(pt.p, quad.pos);
     err.addScaledVector(pt.t, -err.dot(pt.t)); // cross-track only: the along-track part is the speed's job
     const errY = err.y;
-    const vRef = pt.v / (1 + err.length() / 1.5);
+    // (horizontal error only: slowing down for a height error flares the nose up, and the belly
+    // meeting the airflow then lifts the drone further above the path)
+    const vRef = pt.v / (1 + Math.hypot(err.x, err.z) / 1.5);
     const vDes = this._vDes.copy(ahead.t).multiplyScalar(vRef);
     vDes.x += err.x * this.posGain;
     vDes.z += err.z * this.posGain;

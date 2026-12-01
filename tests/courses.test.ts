@@ -49,16 +49,23 @@ describe('courses', () => {
     }
   });
 
-  it('hangs a gate from above instead of standing it on legs', () => {
-    const fac = courseById('factory');
-    const i = fac.gates.findIndex((g) => g.hangTo !== undefined);
-    const g = buildGates(fac)[i];
-    const legs = gateParts(g).filter((p) => p.leg);
-    expect(legs).toHaveLength(2);
-    for (const l of legs) {
-      expect(l.y - l.h / 2).toBeGreaterThan(GATE_H / 2); // above the opening
-      expect(g.center.y + l.y + l.h / 2).toBeCloseTo(fac.gates[i].hangTo!, 6); // up to the girder
+  it('hangs a gate from above, or stands it on an upper floor', () => {
+    const course = { ...courseById('factory'), gates: [
+      { x: 0, z: 0, bottom: 4, hangTo: 8.6 },
+      { x: 20, z: 0, bottom: 8.5, base: 6.2 },
+      { x: 10, z: 20, bottom: 0.3 },
+    ] };
+    const [hung, upstairs, ground] = buildGates(course);
+    const top = (g: typeof hung, l: { y: number; h: number }) => g.center.y + l.y + l.h / 2;
+    const bottom = (g: typeof hung, l: { y: number; h: number }) => g.center.y + l.y - l.h / 2;
+    const rods = gateParts(hung).filter((p) => p.leg);
+    expect(rods).toHaveLength(2);
+    for (const r of rods) {
+      expect(r.y - r.h / 2).toBeGreaterThan(GATE_H / 2); // above the opening
+      expect(top(hung, r)).toBeCloseTo(8.6, 6); // up to the girder
     }
+    for (const l of gateParts(upstairs).filter((p) => p.leg)) expect(bottom(upstairs, l)).toBeCloseTo(6.2, 6);
+    for (const l of gateParts(ground).filter((p) => p.leg)) expect(bottom(ground, l)).toBeCloseTo(0, 6);
   });
 
   it('falls back to the default course for unknown ids', () => {

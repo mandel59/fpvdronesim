@@ -9,10 +9,12 @@ export interface Gate {
   halfH: number;
   /** hung from a structure at this height (m) instead of standing on legs */
   hangTo?: number;
+  /** height of the floor its legs stand on (m) */
+  base?: number;
 }
 
-export function makeGate(center: Vector3, yaw: number, w: number, h: number, hangTo?: number): Gate {
-  return { center: center.clone(), yaw, cos: Math.cos(yaw), sin: Math.sin(yaw), halfW: w / 2, halfH: h / 2, hangTo };
+export function makeGate(center: Vector3, yaw: number, w: number, h: number, hangTo?: number, base?: number): Gate {
+  return { center: center.clone(), yaw, cos: Math.cos(yaw), sin: Math.sin(yaw), halfW: w / 2, halfH: h / 2, hangTo, base };
 }
 
 export type RaceEvent = { kind: 'start' } | { kind: 'gate'; index: number } | { kind: 'lap'; time: number; best: boolean };

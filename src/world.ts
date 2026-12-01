@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { CollisionWorld, cylCollider, sphereCollider } from './collision';
-import { addSceneryColliders, sceneryFootprints, sceneryItems, type SceneryMaterial } from './scenery';
+import { addSceneryColliders, FACTORY, sceneryFootprints, sceneryItems, type SceneryMaterial } from './scenery';
 import type { Gate } from './race';
 import type { Course } from './courses';
 import { addGateColliders, BAR, buildGates, courseStart, GATE_H, gateParts } from './track';
@@ -113,6 +113,11 @@ function sceneryMaterials(): Record<SceneryMaterial, THREE.Material> {
     chimney: std(0xa04a3a, 0.9),
     pipe: std(0xc8a040, 0.5, 0.4),
     pallet: std(0x9a7a50, 0.95),
+    machine: std(0x4f7d9c, 0.6, 0.3),
+    rack: std(0xd06a28, 0.7, 0.3),
+    gallery: std(0x8a929a, 0.7, 0.3),
+    grating: std(0x707a70, 0.6, 0.5),
+    forklift: std(0xe0b020, 0.6),
     container0: std(containers[0], 0.7, 0.3),
     container1: std(containers[1], 0.7, 0.3),
     container2: std(containers[2], 0.7, 0.3),
@@ -132,10 +137,10 @@ const SEA_Z = 70;
 
 /** Factory decoration without collision: sea, quay edge, road markings, hall floor and lights. */
 function addFactoryDecor(scene: THREE.Scene, rnd: () => number): void {
-  const flat = (x: number, z: number, w: number, d: number, color: number, y = 0.006, yaw = 0) => {
-    // painted on the ground: drawn in front of it by depth offset rather than by height, which
-    // z-fights in the distance
-    const mat = new THREE.MeshLambertMaterial({ color, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+  // painted on the ground: drawn in front of it by depth offset rather than by height, which
+  // z-fights in the distance; layer 2 (lines) goes over layer 1 (floors, stains)
+  const flat = (x: number, z: number, w: number, d: number, color: number, y = 0.006, yaw = 0, layer = 2) => {
+    const mat = new THREE.MeshLambertMaterial({ color, polygonOffset: true, polygonOffsetFactor: -2 * layer, polygonOffsetUnits: -4 * layer });
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat);
     m.rotation.set(-Math.PI / 2, 0, yaw);
     m.position.set(x, y, z);
@@ -161,29 +166,47 @@ function addFactoryDecor(scene: THREE.Scene, rnd: () => number): void {
     b.castShadow = true;
     scene.add(b);
   }
-  // hall floor (painted) and a yellow walkway down the aisle edges
-  flat(0, -50, 59.6, 23.6, 0x5d7f6a, 0.004);
-  for (const z of [-53.5, -46.5]) flat(0, z, 58, 0.15, 0xe0c030, 0.008);
+  const { A, B, galleryZ: gz, galleryRoof: gr, mezzanine: mz } = FACTORY;
+  // painted floors in the halls, with yellow walkway lines
+  flat((A.x0 + A.x1) / 2, (A.z0 + A.z1) / 2, A.x1 - A.x0 - 0.4, A.z1 - A.z0 - 0.4, 0x5d7f6a, 0.004, 0, 1);
+  flat((B.x0 + B.x1) / 2, (B.z0 + B.z1) / 2, B.x1 - B.x0 - 0.4, B.z1 - B.z0 - 0.4, 0x8a8f86, 0.004, 0, 1);
+  for (const x of [-78, -72]) flat(x, -64, 0.15, 28, 0xe0c030);
+  flat(-66, -82, 64, 0.15, 0xe0c030);
+  for (const z of [-99, -93]) flat(30, z, 40, 0.15, 0xe0c030);
   // yard roads: white lane edges and a few parking bays by the office
-  for (const [x, z, w, d] of [[-55, -10, 0.2, 70], [-20, 0, 70, 0.2], [55, -30, 0.2, 60], [10, 30, 120, 0.2]] as const) flat(x, z, w, d, 0xe8e8e0);
+  for (const [x, z, w, d] of [[-62, -20, 0.2, 60], [-10, -36, 160, 0.2], [0, 22, 200, 0.2], [40, -60, 0.2, 20]] as const) flat(x, z, w, d, 0xe8e8e0);
   for (let i = 0; i < 8; i++) flat(-90 + i * 3, 46, 0.15, 5, 0xe8e8e0);
   // oil stains and patches
-  for (let i = 0; i < 30; i++) {
-    const m = flat((rnd() - 0.5) * 200, (rnd() - 0.5) * 140 - 10, 1 + rnd() * 4, 1 + rnd() * 3, rnd() < 0.5 ? 0x4e4c48 : 0x6a6862, 0.005, rnd() * 3);
+  for (let i = 0; i < 40; i++) {
+    const m = flat((rnd() - 0.5) * 240, (rnd() - 0.5) * 160 - 30, 1 + rnd() * 4, 1 + rnd() * 3, rnd() < 0.5 ? 0x4e4c48 : 0x6a6862, 0.005, rnd() * 3, 1);
     (m.material as THREE.MeshLambertMaterial).transparent = true;
     (m.material as THREE.MeshLambertMaterial).opacity = 0.5;
   }
-  // light panels under the hall roof, and the crane hook under the bridge girder
+  // light panels under the roofs and in the gallery
   const lamp = new THREE.MeshBasicMaterial({ color: 0xfff6dc });
-  for (let x = -25; x <= 25; x += 10) {
-    for (const z of [-55, -45]) {
-      const p = new THREE.Mesh(new THREE.BoxGeometry(3, 0.08, 0.5), lamp);
-      p.position.set(x, 9.9, z);
-      scene.add(p);
-    }
-  }
+  const panel = new THREE.BoxGeometry(3, 0.08, 0.5);
+  const lampAt = (x: number, y: number, z: number) => {
+    const p = new THREE.Mesh(panel, lamp);
+    p.position.set(x, y, z);
+    scene.add(p);
+  };
+  for (let x = A.x0 + 8; x < A.x1 - 4; x += 12) for (const z of [-60, -72, -88, -102]) lampAt(x, A.h - 0.2, z);
+  for (let x = mz.x0 + 4; x < mz.x1; x += 8) lampAt(x, A.h - 0.2, -96);
+  for (let x = B.x0 + 8; x < B.x1 - 4; x += 12) for (const z of [-108, -96, -84, -74]) lampAt(x, B.h - 0.2, z);
+  for (let x = A.x1 + 4; x < B.x0 - 2; x += 8) lampAt(x, gr - 0.1, gz);
+  // the roofs keep the sun out, so the halls get their own (shadowless) lights; few of them, as
+  // every light costs on every surface
+  const bulb = (x: number, y: number, z: number, cd: number, range: number) => {
+    const l = new THREE.PointLight(0xfff2dc, cd, range, 2);
+    l.position.set(x, y, z);
+    scene.add(l);
+  };
+  for (const x of [-85, -65, -45]) bulb(x, A.h - 1.5, -80, 260, 55);
+  bulb((A.x1 + B.x0) / 2, gr - 0.6, gz, 60, 30);
+  for (const x of [25, 55]) bulb(x, B.h - 1.5, -95, 220, 50);
+  // crane hook under the bridge
   const hook = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.8, 1.2), new THREE.MeshStandardMaterial({ color: 0xe0b020, roughness: 0.6 }));
-  hook.position.set(0, 7.9, -57);
+  hook.position.set(-66, 11.6, -62);
   hook.castShadow = true;
   scene.add(hook);
 }
@@ -322,7 +345,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
   for (let tries = 0; tries < 4000 && placed < maxTrees; tries++) {
     const x = (rnd() - 0.5) * 420, z = (rnd() - 0.5) * 420;
     // the factory: trees only along the outer edge of the site (and not in the sea)
-    if (factory && (Math.max(Math.abs(x - 0), Math.abs(z + 15)) < 120 || z > SEA_Z - 10)) continue;
+    if (factory && ((x > -140 && x < 145 && z > -140 && z < 55) || z > SEA_Z - 10)) continue;
     let ok = Math.hypot(x - start.pos.x, z - start.pos.z) > 14;
     for (let i = 0; ok && i < n; i++) {
       const a = pts[i], b = pts[(i + 1) % n];
