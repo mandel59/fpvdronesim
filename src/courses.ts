@@ -118,7 +118,9 @@ export const COURSES: Course[] = [
       { x: -57, z: -42, bottom: 1 }, // under the natural arch
       { x: -52, z: -85, bottom: 4 }, // round the north end of the wash
       { x: -4, z: -90, bottom: 8.5, base: 8 }, // on the ledge
-      { x: 14, z: -86, bottom: 6.5 }, // off the ledge, turning for the slot
+      // off the ledge, at the apex of the turn for the slot: a ~20 m radius between the north wall
+      // and the butte (closer to the ledge it was a 9 m hairpin taken while dropping off the ledge)
+      { x: 18, z: -83, bottom: 5.5 },
       { x: 25, z: -60, bottom: 2 }, // diving into the slot
       { x: 29, z: -40, bottom: 1 }, // the S-bend
       { x: 25, z: -14, bottom: 0.3 }, // under the chockstone

@@ -10,12 +10,14 @@ import { COURSES } from '../src/courses';
 import { addGateColliders, buildGates, courseStart } from '../src/track';
 import { addSceneryColliders, indoorZones, sceneryItems } from '../src/scenery';
 import { configureWind, solveWindGrid, WindModel } from '../src/wind';
+import { seededRng } from '../src/rng';
 import type { Course } from '../src/courses';
 
 // every demo test flies in the course's own wind, with the wind field around the buildings
 const grids = new Map(COURSES.map((c) => [c.id, solveWindGrid(c, c.wind.from)]));
-function courseWind(course: Course): WindModel {
+function courseWind(course: Course, seed = 1): WindModel {
   const m = new WindModel();
+  m.random = seededRng(seed);
   configureWind(m, course.wind, indoorZones(course));
   m.grid = grids.get(course.id)!;
   return m;
@@ -23,14 +25,15 @@ function courseWind(course: Course): WindModel {
 
 const DT = 0.001;
 
-function flyDemo(seconds: number, battery = false, vbatSagComp = 0, course = COURSES[0]) {
+function flyDemo(seconds: number, battery = false, vbatSagComp = 0, course = COURSES[0], seed = 1) {
   const gates = buildGates(course);
   const START = courseStart(course);
   const world = new CollisionWorld();
   addGateColliders(world, gates);
   addSceneryColliders(world, sceneryItems(course));
   const quad = new Quad({ turbulence: 0.5, battery, crash: true, crashSpeed: 9, vbatSagComp, elevation: course.elevation, groundCover: course.surface });
-  quad.wind = courseWind(course);
+  quad.wind = courseWind(course, seed);
+  quad.random = seededRng(seed + 1);
   quad.reset(START.pos, START.yaw);
   quad.armed = true;
   const race = new RaceTracker(gates);
@@ -84,12 +87,21 @@ describe('autopilot demo', () => {
     }
   });
   it.each(COURSES.map((c) => [c.id, c] as const))('flies multiple laps through every gate without crashing (%s)', (_id, course) => {
-    const r = flyDemo(90, false, 0, course);
+    // 3 laps of up to ~30 s (factory, canyon) plus the run from the pad: 90 s was right at the edge
+    const r = flyDemo(110, false, 0, course);
     console.log('laps', r.race.laps.map((l) => l.toFixed(2)), 'gates', r.gatesPassed, 'hard hits', r.hardHits);
     expect(r.quad.crashed).toBe(false);
     expect(r.hardHits).toBe(0);
     expect(r.race.laps.length).toBeGreaterThanOrEqual(3);
     expect(r.gatesPassed).toBeGreaterThanOrEqual(30);
+  });
+
+  // the gusts are random: a few more draws where they are strongest (the canyon's lee, round the ledge)
+  it.each([11, 12, 13, 14])('flies the canyon cleanly in other gusts (seed %s)', (seed) => {
+    const r = flyDemo(65, false, 0, COURSES.find((c) => c.id === 'canyon'), seed);
+    expect(r.quad.crashed).toBe(false);
+    expect(r.hardHits).toBe(0);
+    expect(r.race.laps.length).toBeGreaterThanOrEqual(2);
   });
 
   it.each(COURSES.flatMap((c) => [1.5, 3].map((s) => [c.id, s, c] as const)))('flies the %s course through %s m gates', (_id, size, course) => {
@@ -100,6 +112,7 @@ describe('autopilot demo', () => {
     addSceneryColliders(world, sceneryItems(course));
     const quad = new Quad({ turbulence: 0.5, battery: false, crash: true, crashSpeed: 9, elevation: course.elevation, groundCover: course.surface });
     quad.wind = courseWind(course);
+    quad.random = seededRng(2);
     quad.reset(start.pos, start.yaw);
     quad.armed = true;
     const race = new RaceTracker(gates);
@@ -144,6 +157,7 @@ describe('autopilot demo', () => {
     addSceneryColliders(world, sceneryItems(course));
     const quad = new Quad({ turbulence: 0.5, battery: true, crash: true, crashSpeed: 9, twr: v.twr, mass: v.mass, dragScale: v.dragScale, motorTau: v.motorTau, elevation: course.elevation, groundCover: course.surface });
     quad.wind = courseWind(course);
+    quad.random = seededRng(2);
     quad.reset(start.pos, start.yaw);
     quad.armed = true;
     const cruise = demoCruiseSpeed(quad, v.cameraTilt);

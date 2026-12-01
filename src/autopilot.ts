@@ -43,6 +43,18 @@ export interface AutopilotOptions {
 }
 
 const SAMPLES_PER_SEG = 120;
+/** Tilt limit at the autopilot's minimum thrust (see compute). */
+const MIN_DIVE_TILT = (35 * Math.PI) / 180;
+
+/**
+ * Deceleration to plan with on a stretch of the given slope (tangent's y). Braking means pitching
+ * back, and the airflow on the belly then lifts the quad (about half its weight at 20 m/s), so going
+ * down while braking hard is not possible even at minimum throttle. Descending, brake gently (and
+ * so earlier, before the drop); level or climbing, the lift even helps.
+ */
+function descentDecel(decel: number, slope: number): number {
+  return decel * Math.max(0.4, Math.min(1, 1 + 3 * slope));
+}
 /** Entry curve control points, as fractions of the start-to-join distance (see buildEntry). */
 const ENTRY_LEAVE = 0.3;
 const ENTRY_ALIGN = 0.4;
@@ -74,6 +86,7 @@ export class Autopilot {
 
   private readonly _acc = new Vector3();
   private readonly _air = new Vector3();
+  private readonly _qInv = new Quaternion();
   private readonly _vDes = new Vector3();
   private readonly _up = new Vector3();
   private readonly _back = new Vector3();
@@ -208,7 +221,7 @@ export class Autopilot {
     for (let pass = 0; pass < 2; pass++) {
       for (let i = N - 1; i >= 0; i--) {
         const ds = tmp.subVectors(at(i + 1).p, at(i).p).length();
-        at(i).v = Math.min(at(i).v, Math.sqrt(at(i + 1).v ** 2 + 2 * decel * ds));
+        at(i).v = Math.min(at(i).v, Math.sqrt(at(i + 1).v ** 2 + 2 * descentDecel(decel, at(i).t.y) * ds));
       }
       for (let i = 0; i < N; i++) {
         const ds = tmp.subVectors(at(i).p, at(i - 1).p).length();
@@ -243,6 +256,7 @@ export class Autopilot {
 
   private readonly _ptI: PathPoint = { p: new Vector3(), t: new Vector3(), k: new Vector3(), v: 0, seg: 0 };
   private readonly _aheadI: PathPoint = { p: new Vector3(), t: new Vector3(), k: new Vector3(), v: 0, seg: 0 };
+  private readonly _ahead2I: PathPoint = { p: new Vector3(), t: new Vector3(), k: new Vector3(), v: 0, seg: 0 };
   private readonly _seg = new Vector3();
   private readonly _rel = new Vector3();
 
@@ -285,7 +299,7 @@ export class Autopilot {
       this.buildEntry(this.entryFrom);
       this.entryFrom = null;
     }
-    let pt: PathPoint, ahead: PathPoint;
+    let pt: PathPoint, ahead: PathPoint, ahead2: PathPoint;
     if (this.entry.length) {
       // follow the entry curve; hand over to the loop at its end or once gate 0 is behind us
       const e = this.entry;
@@ -306,12 +320,14 @@ export class Autopilot {
       const fi = this.fractionalIndex(this.entry, this.entryIdx, false, quad.pos);
       pt = this.pointAt(this.entry, fi, false, this._ptI);
       ahead = this.pointAt(this.entry, fi + 3, false, this._aheadI);
+      ahead2 = this.pointAt(this.entry, fi + 5, false, this._ahead2I);
     } else {
       this.locate(quad.pos, nextGate);
       const fi = this.fractionalIndex(this.path, this.idx, true, quad.pos);
       pt = this.pointAt(this.path, fi, true, this._ptI);
       // small lookahead on the reference so the drone leads the turn
       ahead = this.pointAt(this.path, fi + 6, true, this._aheadI);
+      ahead2 = this.pointAt(this.path, fi + 8, true, this._ahead2I);
     }
 
     // desired velocity: along the path + cross-track correction.
@@ -329,12 +345,29 @@ export class Autopilot {
 
     // desired acceleration: centripetal feed-forward + velocity feedback + drag compensation
     const acc = this._acc.copy(ahead.k).multiplyScalar(vRef * vRef);
+    // ... and the braking of the speed profile (v dv/ds where it slows down): braking for a corner
+    // starts when the plan does, not once the speed error has built up (which arrived ~3 m/s too
+    // fast). Speeding up is left to the feedback: fed forward off the pad, before the quad has turned
+    // onto its heading, it showed up as a hard bank.
+    const dsAhead = ahead2.p.distanceTo(ahead.p);
+    if (dsAhead > 1e-6) {
+      const f = pt.v > 1e-6 ? vRef / pt.v : 1;
+      acc.addScaledVector(ahead.t, Math.min(0, (ahead2.v ** 2 - ahead.v ** 2) / (2 * dsAhead)) * f * f);
+    }
     acc.addScaledVector(this._up.subVectors(vDes, quad.vel), this.velGain);
-    // drag compensation from the quad's own (forward-axis) drag model, so it stays right if that
-    // changes; drag goes with the velocity through the air, so this also leans into the wind
-    const air = this._air.subVectors(quad.vel, quad.windVel);
-    const sp = air.length();
-    acc.addScaledVector(air, ((quad.dragLin.z + quad.dragQuad.z * sp) * quad.dragScale * quad.airDensity) / quad.mass);
+    // drag compensation with the quad's own anisotropic body drag at its current attitude, so it
+    // stays right if that changes; drag goes with the velocity through the air, so this also leans
+    // into the wind. The top-surface part matters: braking hard, the quad pitches back and the
+    // airflow on its belly lifts it (by half its weight at 20 m/s) -- leaving that out, the drone
+    // balloons over the next gate even at minimum throttle.
+    const air = this._air.subVectors(quad.vel, quad.windVel).applyQuaternion(this._qInv.copy(quad.q).invert());
+    const ds = (quad.dragScale * quad.airDensity) / quad.mass;
+    air.set(
+      ds * (quad.dragLin.x * air.x + quad.dragQuad.x * Math.abs(air.x) * air.x),
+      ds * (quad.dragLin.y * air.y + quad.dragQuad.y * Math.abs(air.y) * air.y),
+      ds * (quad.dragLin.z * air.z + quad.dragQuad.z * Math.abs(air.z) * air.z),
+    ).applyQuaternion(quad.q);
+    acc.add(air);
     // integrate only in the air and near the path height: winding up during take-off overshoots the climb
     if (!quad.grounded && Math.abs(errY) < 1) this.vertI = Math.max(-4, Math.min(12, this.vertI + (vDes.y - quad.vel.y) * 4 * dt));
     acc.y += this.vertI;
@@ -345,7 +378,12 @@ export class Autopilot {
     const up = this._up.set(acc.x, acc.y + G, acc.z);
     if (up.y < 0.2 * G) up.y = 0.2 * G;
     const h = Math.hypot(up.x, up.z);
-    const maxH = up.y * Math.tan(this.maxTilt);
+    // Diving near minimum thrust the tilt buys next to no horizontal force, but the attitude still
+    // sets the drag: leaned far back at speed the belly catches the air and lifts the quad. So the
+    // closer to the thrust floor, the less tilt (down to 35°).
+    const floorBlend = Math.max(0, Math.min(1, (up.y - 0.2 * G) / (0.3 * G)));
+    const tiltLimit = MIN_DIVE_TILT + (this.maxTilt - MIN_DIVE_TILT) * floorBlend;
+    const maxH = up.y * Math.tan(tiltLimit);
     if (h > maxH) {
       up.x *= maxH / h;
       up.z *= maxH / h;
@@ -353,10 +391,12 @@ export class Autopilot {
     const thrustN = quad.mass * up.length();
     up.normalize();
 
-    // collective on the current body axis
+    // collective: the wanted thrust vector projected on the current body axis (as PX4 does). Dividing
+    // by the attitude error instead (to hold the component along the wanted direction) pushes hard
+    // along the wrong axis while the attitude swings round -- up, mostly, ballooning over gates.
     this._bodyUp.set(0, 1, 0).applyQuaternion(quad.q);
-    const cosErr = Math.max(0.3, this._bodyUp.dot(up));
-    const throttle = quad.throttleForThrust(thrustN / cosErr);
+    const cosErr = Math.max(0, this._bodyUp.dot(up));
+    const throttle = quad.throttleForThrust(thrustN * cosErr);
 
     // desired attitude: body up = thrust direction, nose along the path
     const head = this._head.copy(ahead.t);

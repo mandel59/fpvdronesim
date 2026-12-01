@@ -2,6 +2,7 @@ import { Quaternion, Vector3 } from 'three';
 import type { WindModel } from './wind';
 import type { CollisionWorld } from './collision';
 import { sagMotorRange } from './fc';
+import type { Rng } from './rng';
 
 /*
  * Body frame (same as three.js): +X right, +Y up (thrust axis), -Z forward.
@@ -25,23 +26,24 @@ const REF_MOTOR_THRUST = (7 * 0.65 * 9.81) / 4;
 const PITCH_SPEED = 68;
 
 /**
- * Level-flight speed at which this quad's drag needs exactly `tilt` (rad) of forward lean:
- * horizontal thrust m g tan(tilt) balances the drag of the airflow on the tilted body (its forward
- * axis and its top surface, with the quad's own anisotropic drag model). Sea-level density.
+ * Level-flight speed (constant height and speed) of this quad leaning `tilt` (rad) forward, in still
+ * sea-level air. Thrust acts along the body's up axis only, so along the body's forward axis the
+ * component of the weight, m g sin(tilt), must balance the drag of the airflow along that axis
+ * (v cos(tilt) of it). Along the up axis the thrust takes up the rest (weight and the top-surface
+ * drag), which is why it does not enter. Balancing horizontal forces alone against m g tan(tilt)
+ * would miss the vertical part of the drag on the tilted body.
  */
 export function speedForTilt(q: Pick<Quad, 'dragScale' | 'dragLin' | 'dragQuad' | 'mass'>, tilt: number): number {
   const s = Math.sin(tilt), c = Math.cos(tilt);
-  const horizontalDrag = (v: number) => {
-    const vz = v * c, vy = v * s;
-    const fz = q.dragScale * (q.dragLin.z * vz + q.dragQuad.z * vz * vz);
-    const fy = q.dragScale * (q.dragLin.y * vy + q.dragQuad.y * vy * vy);
-    return fz * c + fy * s;
+  const forwardDrag = (v: number) => {
+    const vz = v * c;
+    return q.dragScale * (q.dragLin.z * vz + q.dragQuad.z * vz * vz);
   };
-  const need = q.mass * G * Math.tan(tilt);
-  let lo = 0, hi = 80;
-  for (let i = 0; i < 40; i++) {
+  const need = q.mass * G * s;
+  let lo = 0, hi = 120;
+  for (let i = 0; i < 50; i++) {
     const m = (lo + hi) / 2;
-    if (horizontalDrag(m) < need) lo = m;
+    if (forwardDrag(m) < need) lo = m;
     else hi = m;
   }
   return lo;
@@ -147,10 +149,29 @@ export class Battery {
     return this.resistance * (1 + 2 * low * low);
   }
 
+  /** Draws a fixed current for dt. */
   update(dt: number, current: number): void {
+    this.solve(dt, () => current);
+  }
+
+  /**
+   * Draws for dt a load whose current depends on the terminal voltage (`load(v)`, A, non-decreasing
+   * in v), finding the voltage and current that agree with each other: v = OCV - load(v) R. Taking
+   * the current from the previous step's voltage instead makes the two leapfrog each other under
+   * heavy load (low voltage -> little current -> high voltage -> ...) until they blow up.
+   */
+  solve(dt: number, load: (v: number) => number): void {
+    const ocv = this.cells * this.cellOcv(), r = this.packResistance;
+    let lo = 0, hi = ocv;
+    for (let i = 0; i < 40; i++) {
+      const m = (lo + hi) / 2;
+      if (ocv - load(m) * r > m) lo = m;
+      else hi = m;
+    }
+    const current = load(lo);
     this.current = current;
     this.usedAh += (current * dt) / 3600;
-    this.voltage = Math.max(0, this.cells * this.cellOcv() - current * this.packResistance);
+    this.voltage = Math.max(0, lo);
     // the FC's low-pass filtered voltage reading (used by sag compensation)
     this.vFiltered += (this.voltage - this.vFiltered) * (1 - Math.exp(-dt / 0.3));
   }
@@ -211,8 +232,8 @@ const _dq = new Quaternion();
 const _axis = new Vector3();
 const _bodyUp = new Vector3();
 
-function gauss(): number {
-  return (Math.random() + Math.random() + Math.random() - 1.5) * 2;
+function gauss(rand: Rng): number {
+  return (rand() + rand() + rand() - 1.5) * 2;
 }
 
 export class Quad {
@@ -259,6 +280,8 @@ export class Quad {
    * rolls over towards the stick. Null = off.
    */
   turtle: { x: number; z: number } | null = null;
+  /** random source of the dirty-air noise (seed it for repeatable runs) */
+  random: Rng = Math.random;
 
   // contact model
   contactK = 4000;
@@ -333,13 +356,23 @@ export class Quad {
    * autopilot and altitude hold, which command thrust rather than stick position.
    */
   throttleForThrust(thrustN: number): number {
-    const perMotor = thrustN / 4 / (this.maxMotorThrust * this.thrustScale);
+    const cap = this.maxMotorThrust * this.thrustScale;
+    if (!(cap > 0)) return 1;
+    const perMotor = Math.max(0, thrustN) / 4 / cap;
+    // the props feel the air moving through them: airspeed along the thrust axis, as in step()
     _bodyUp.set(0, 1, 0).applyQuaternion(this.q);
-    const vAxial = this.vel.dot(_bodyUp);
-    let u = invThrustCurve(Math.max(0, perMotor));
-    for (let it = 0; it < 3; it++) {
-      const inflow = this.inflowFactor(vAxial, this.rpmAt(u), 0.25);
-      u = invThrustCurve(Math.max(0, perMotor / inflow));
+    const vAxial = _tmp.subVectors(this.vel, this.windVel).dot(_bodyUp);
+    // thrust fraction at output u (rises with u), solved by bisection; saturates past full output
+    const f = (u: number) => thrustCurve(u) * this.inflowFactor(vAxial, this.rpmAt(u), 0);
+    let u = 1;
+    if (f(1) > perMotor) {
+      let lo = 0, hi = 1;
+      for (let it = 0; it < 30; it++) {
+        const m = (lo + hi) / 2;
+        if (f(m) < perMotor) lo = m;
+        else hi = m;
+      }
+      u = (lo + hi) / 2;
     }
     return Math.max(0, Math.min(1, (u - this.idle) / ((1 - this.idle) * this.motorRangeScale)));
   }
@@ -443,7 +476,8 @@ export class Quad {
 
     // ---------------- mixer (thrust space, airmode)
     const cmd = [0, 0, 0, 0];
-    if (active) {
+    if (active && !(tMax > 1e-9)) cmd.fill(this.idle); // no thrust to share out (dead pack)
+    else if (active) {
       const uBase = this.idle + (1 - this.idle) * clamp(throttle, 0, 1);
       const tBase = thrustCurve(uBase) * tMax;
       const tMin = thrustCurve(this.idle) * tMax;
@@ -492,29 +526,38 @@ export class Quad {
     _vb.subVectors(this.vel, this.windVel).applyQuaternion(_qInv);
     _fb.set(0, 0, 0);
     _tau.set(0, 0, 0);
+    for (let i = 0; i < 4; i++) this.motor[i] += (cmd[i] - this.motor[i]) * kLag;
     // electrical load: power ~ thrust^1.3 (prop + motor efficiency, between ideal 1.5 and real low-load
     // losses), current = power / voltage. Thrust is taken in newtons against the reference motor, so
     // hover current depends on the weight, not on how much spare power the airframe has; and the
-    // current falls with the voltage instead of staying at 100 A on an empty pack.
-    const vBatt = this.batteryEnabled ? Math.max(1, this.battery.voltage) : V_NOMINAL;
-    // thinner air needs more power for the same thrust (induced power ~ T^1.5 / sqrt(density))
-    const densityPower = 1 / Math.sqrt(this.airDensity);
-    let current = 0.5;
+    // current falls with the voltage instead of staying at 100 A on an empty pack. Thrust at a given
+    // output goes as voltage², so current = k (v / V_NOMINAL)^1.6: solved together with the sag.
+    if (this.batteryEnabled) {
+      // thinner air needs more power for the same thrust (induced power ~ T^1.5 / sqrt(density))
+      const densityPower = 1 / Math.sqrt(this.airDensity);
+      const tNominal = this.maxMotorThrust * this.airDensity;
+      let k = 0;
+      for (let i = 0; i < 4; i++) k += Math.pow((thrustCurve(this.motor[i]) * tNominal) / REF_MOTOR_THRUST, 1.3);
+      k *= MOTOR_FULL_AMPS * densityPower;
+      this.battery.solve(dt, (v) => 0.5 + k * Math.pow(v / V_NOMINAL, 1.6));
+    }
+    // thrust at this step's voltage
+    const tNow = this.maxMotorThrust * this.thrustScale;
     for (let i = 0; i < 4; i++) {
       const m = this.motors[i];
-      this.motor[i] += (cmd[i] - this.motor[i]) * kLag;
       const u = this.motor[i];
-      const inflow = this.inflowFactor(_vb.y, this.rpmAt(u), 0);
+      // axial airspeed at this rotor: the body's, plus (w x r).y from rolling / pitching -- the rotor
+      // moving up meets more inflow and loses thrust, the one moving down gains: prop damping
+      const vAxial = _vb.y + this.w.z * m.x - this.w.x * m.z;
+      const inflow = this.inflowFactor(vAxial, this.rpmAt(u), 0);
       // props spinning backwards push the other way, and much less efficiently
-      const t = turtle ? -TURTLE_EFFICIENCY * thrustCurve(u) * tMax : thrustCurve(u) * tMax * inflow;
+      const t = turtle ? -TURTLE_EFFICIENCY * thrustCurve(u) * tNow : thrustCurve(u) * tNow * inflow;
       this.thrust[i] = t;
       _fb.y += t;
       _tau.x += -m.z * t;
       _tau.z += m.x * t;
       _tau.y += m.s * this.yawCoef * t;
-      current += MOTOR_FULL_AMPS * Math.pow((thrustCurve(u) * tMax) / REF_MOTOR_THRUST, 1.3) * (V_NOMINAL / vBatt) * densityPower;
     }
-    if (this.batteryEnabled) this.battery.update(dt, current);
 
     // aerodynamic drag (body frame, anisotropic)
     const ds = this.dragScale * this.airDensity;
@@ -530,9 +573,9 @@ export class Quad {
     // turbulence / dirty air
     if (this.turbulence > 0) {
       const k = dt / 0.04;
-      this.noise.x += (gauss() - this.noise.x) * k;
-      this.noise.y += (gauss() - this.noise.y) * k;
-      this.noise.z += (gauss() - this.noise.z) * k;
+      this.noise.x += (gauss(this.random) - this.noise.x) * k;
+      this.noise.y += (gauss(this.random) - this.noise.y) * k;
+      this.noise.z += (gauss(this.random) - this.noise.z) * k;
       // dirty air (prop wash, the frame's own wake) plus the gusts' uneven push across the props
       const gustTorque = this.wind?.active ? GUST_TORQUE * this.wind.sigma : 0;
       const amp = (this.turbulence * (60 + 6 * this.vel.length()) + gustTorque) * (active ? 1 : 0.2);

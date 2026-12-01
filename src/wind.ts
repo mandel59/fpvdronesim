@@ -19,6 +19,7 @@
  */
 import { Vector3 } from 'three';
 import type { Course } from './courses';
+import type { Rng } from './rng';
 import { indoorZones, sceneryItems, windBodies, type Aabb, type SceneryItem } from './scenery';
 
 /** A course's prevailing wind. */
@@ -421,10 +422,22 @@ export function solveWindGrid(course: Course, from: number, h = 2, stats?: Solve
 
 // ---------------------------------------------------------------- runtime
 
-function gauss(): number {
+function gauss(rand: Rng): number {
   let u = 0;
-  while (u === 0) u = Math.random();
-  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * Math.random());
+  while (u === 0) u = rand();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * rand());
+}
+
+/**
+ * Dryden low-altitude turbulence scales (MIL-F-8785C), for a height h above ground in metres:
+ * L_u = L_v = h / (0.177 + 0.000823 h)^1.2, L_w = h, sigma_w / sigma_u = (0.177 + 0.000823 h)^0.4,
+ * where h inside the brackets is in FEET (the 0.000823 is per foot). Returns lengths in metres.
+ * Valid below 1000 ft; h is clamped to 1..300 m.
+ */
+export function drydenScales(h: number): { Lu: number; Lw: number; ratio: number } {
+  const hm = Math.min(300, Math.max(1, h));
+  const a = 0.177 + 0.000823 * (hm / 0.3048);
+  return { Lu: hm / Math.pow(a, 1.2), Lw: hm, ratio: Math.pow(a, 0.4) };
 }
 
 /** Wind as the quad feels it: mean flow (grid or plain profile) plus Dryden-like gusts. */
@@ -449,6 +462,8 @@ export class WindModel {
   readonly total = new Vector3();
   /** gust sd at the last update (m/s): also drives the gust torques */
   sigma = 0;
+  /** random source of the gusts (seed it for repeatable runs) */
+  random: Rng = Math.random;
 
   private n = [0, 0, 0];
 
@@ -488,18 +503,15 @@ export class WindModel {
       this.total.set(0, 0, 0);
       return;
     }
-    // Dryden low-altitude scales (MIL-F-8785C): L_u = h / (0.177 + 0.000823 h)^1.2, L_w = h,
-    // sigma_w / sigma_u = (0.177 + 0.000823 h)^0.4; frozen turbulence carried past at the airspeed
-    const hgt = Math.min(300, Math.max(1, p.y));
-    const a = 0.177 + 0.000823 * hgt;
-    const Lu = hgt / Math.pow(a, 1.2), Lw = hgt;
+    // Dryden low-altitude scales; frozen turbulence carried past at the airspeed
+    const { Lu, Lw, ratio } = drydenScales(p.y);
     const V = Math.max(1, airSpeed);
     const Ts = [Lu / V, Lu / V, Lw / V];
     for (let i = 0; i < 3; i++) {
       const k = Math.min(1, dt / Ts[i]);
-      this.n[i] += -this.n[i] * k + Math.sqrt(2 * k) * gauss();
+      this.n[i] += -this.n[i] * k + Math.sqrt(2 * k) * gauss(this.random);
     }
-    const su = this.sigma, sw = su * Math.pow(a, 0.4);
+    const su = this.sigma, sw = su * ratio;
     // along / across the mean wind (or the prevailing direction where the mean is ~0)
     const m = Math.hypot(this.mean.x, this.mean.z);
     const d = m > 0.2 ? { x: this.mean.x / m, z: this.mean.z / m } : windToward(this.from);
