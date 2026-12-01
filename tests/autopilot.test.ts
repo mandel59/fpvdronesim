@@ -8,6 +8,7 @@ import { Quad } from '../src/quad';
 import { RaceTracker } from '../src/race';
 import { COURSES } from '../src/courses';
 import { addGateColliders, buildGates, courseStart } from '../src/track';
+import { addSceneryColliders, sceneryItems } from '../src/scenery';
 
 const DT = 0.001;
 
@@ -16,7 +17,8 @@ function flyDemo(seconds: number, battery = false, vbatSagComp = 0, course = COU
   const START = courseStart(course);
   const world = new CollisionWorld();
   addGateColliders(world, gates);
-  const quad = new Quad({ turbulence: 0.5, battery, crash: true, crashSpeed: 9, vbatSagComp, elevation: course.elevation });
+  addSceneryColliders(world, sceneryItems(course));
+  const quad = new Quad({ turbulence: 0.5, battery, crash: true, crashSpeed: 9, vbatSagComp, elevation: course.elevation, groundCover: course.surface });
   quad.reset(START.pos, START.yaw);
   quad.armed = true;
   const race = new RaceTracker(gates);
@@ -91,14 +93,14 @@ describe('autopilot demo', () => {
     expect(r.race.laps.length).toBeGreaterThanOrEqual(1);
   });
 
-  it.each(PRESETS.map((p) => [p.id, p] as const))('laps at the camera-matched demo speed (%s airframe)', (_id, preset) => {
+  it.each(PRESETS.flatMap((p) => COURSES.map((c) => [p.id, c.id, p, c] as const)))('laps at the camera-matched demo speed (%s airframe, %s)', (_id, _cid, preset, course) => {
     const v = preset.values;
-    const course = COURSES[0];
     const gates = buildGates(course);
     const start = courseStart(course);
     const world = new CollisionWorld();
     addGateColliders(world, gates);
-    const quad = new Quad({ turbulence: 0.5, battery: true, crash: true, crashSpeed: 9, twr: v.twr, mass: v.mass, dragScale: v.dragScale, motorTau: v.motorTau });
+    addSceneryColliders(world, sceneryItems(course));
+    const quad = new Quad({ turbulence: 0.5, battery: true, crash: true, crashSpeed: 9, twr: v.twr, mass: v.mass, dragScale: v.dragScale, motorTau: v.motorTau, elevation: course.elevation, groundCover: course.surface });
     quad.reset(start.pos, start.yaw);
     quad.armed = true;
     const cruise = demoCruiseSpeed(quad, v.cameraTilt);

@@ -1159,6 +1159,7 @@ export class SettingsUI {
         ['名前', c.name],
         ['説明', c.description],
         ['標高', `${c.elevation} m（空気の密度 海面の ${Math.round(airDensityRatio(c.elevation) * 100)}%）`],
+        ['地面', c.surface === 'grass' ? '草地（低く飛ぶとアームやプロペラが草に引っかかる）' : '舗装（草の抵抗がないので、接地すると草地より滑りやすい）'],
         ['ゲート数', `${c.gates.length}`],
         ['1 周の距離', `約 ${Math.round(lapLength(c))} m（ゲートを結んだ長さ）`],
         ['最も高いゲート', `下端 ${Math.max(...c.gates.map((g) => g.bottom))} m`],

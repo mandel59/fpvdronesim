@@ -11,10 +11,15 @@ export interface GateSpec {
   z: number;
   /** height of the bottom of the opening above the ground (m) */
   bottom: number;
+  /** hang the gate from a structure at this height (m) instead of standing it on legs */
+  hangTo?: number;
 }
 
-/** Scenery sets the world builder knows how to make. */
-export type SceneryId = 'meadow';
+/** Scenery sets the world builder knows how to make (see scenery.ts / world.ts). */
+export type SceneryId = 'meadow' | 'factory';
+
+/** What covers the ground: grass catches arms and props, pavement does not. */
+export type Surface = 'grass' | 'paved';
 
 export interface Course {
   /** stable id, used for settings and best-lap records */
@@ -24,6 +29,7 @@ export interface Course {
   /** site elevation above sea level (m): sets the air density */
   elevation: number;
   scenery: SceneryId;
+  surface: Surface;
   /** gates in race order (a lap ends back through the first one) */
   gates: GateSpec[];
   /** take-off pad; yaw 0 faces -Z. Put it on the approach line of the first gate, facing it. */
@@ -39,6 +45,7 @@ export const COURSES: Course[] = [
     description: '木立と建物の間を抜ける 10 ゲートの周回コース。高低差のあるゲートが 3 つあります。',
     elevation: 0,
     scenery: 'meadow',
+    surface: 'grass',
     gates: [
       { x: 0, z: -30, bottom: 0.3 },
       { x: 22, z: -62, bottom: 0.3 },
@@ -55,6 +62,32 @@ export const COURSES: Course[] = [
     start: { x: -14.7, z: -13.7, yaw: -0.74 },
     // just behind and to the right of the pad, clear of the racing line
     pilot: { x: -14.4, y: 1.7, z: -8.0 },
+  },
+  {
+    id: 'factory',
+    name: '臨海工場',
+    description:
+      'コンテナヤードのスラロームから工場棟の中を突き抜け、煙突のヘアピン、配管ラックのくぐり、タンクの間の高ゲートからのダイブまで、11 ゲートのテクニカルなコース。',
+    elevation: 5,
+    scenery: 'factory',
+    surface: 'paved',
+    gates: [
+      { x: -50, z: 2, bottom: 0.3 }, // yard entrance
+      { x: -62, z: -24, bottom: 0.3 }, // container slalom
+      { x: -52, z: -46, bottom: 1 },
+      { x: -30, z: -50, bottom: 1.5 }, // west roller door
+      { x: 0, z: -50, bottom: 4, hangTo: 8.6 }, // hung from the crane girder
+      { x: 30, z: -50, bottom: 1.5 }, // east roller door
+      { x: 64, z: -56, bottom: 0.3 }, // hairpin around the chimney
+      { x: 64, z: -24, bottom: 0.3 },
+      { x: 40, z: -6, bottom: 0.3 }, // under the pipe rack
+      { x: 8, z: -6, bottom: 10 }, // high between the tanks
+      { x: -28, z: 10, bottom: 0.3 }, // after the dive
+    ],
+    // on the racing line 22 m before gate 1, facing it
+    start: { x: -34.4, z: 17.6, yaw: 0.785 },
+    // behind and to the right of the pad, at the edge of the yard
+    pilot: { x: -29.5, y: 1.7, z: 18.3 },
   },
 ];
 

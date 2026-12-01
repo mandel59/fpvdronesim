@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
-import { boxCollider, CollisionWorld, cylCollider, sphereCollider } from './collision';
+import { CollisionWorld, cylCollider, sphereCollider } from './collision';
+import { addSceneryColliders, sceneryFootprints, sceneryItems, type SceneryMaterial } from './scenery';
 import type { Gate } from './race';
 import type { Course } from './courses';
 import { addGateColliders, BAR, buildGates, courseStart, GATE_H, gateParts } from './track';
@@ -56,6 +57,134 @@ function grassTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** Concrete / asphalt yard: grey with speckle, stains and expansion joints. */
+function pavedTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#76746f';
+  g.fillRect(0, 0, size, size);
+  const rnd = mulberry32(11);
+  for (let i = 0; i < 30000; i++) {
+    const l = 38 + rnd() * 20;
+    g.fillStyle = `hsl(40, 4%, ${l}%)`;
+    g.fillRect(rnd() * size, rnd() * size, 1 + rnd() * 1.5, 1 + rnd() * 1.5);
+  }
+  for (let i = 0; i < 40; i++) {
+    const x = rnd() * size, y = rnd() * size, r = 8 + rnd() * 40;
+    const grad = g.createRadialGradient(x, y, 0, x, y, r);
+    grad.addColorStop(0, `rgba(${rnd() < 0.6 ? '40,38,36' : '150,145,135'},0.16)`);
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = grad;
+    g.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  // joints every quarter of the tile (the tile spans ~16 m, so slabs of ~4 m)
+  g.strokeStyle = 'rgba(40,40,40,0.45)';
+  g.lineWidth = 1.5;
+  for (let k = 0; k <= 4; k++) {
+    const p = (k * size) / 4;
+    g.beginPath();
+    g.moveTo(p, 0);
+    g.lineTo(p, size);
+    g.moveTo(0, p);
+    g.lineTo(size, p);
+    g.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Materials for the scenery data (scenery.ts). */
+function sceneryMaterials(): Record<SceneryMaterial, THREE.Material> {
+  const std = (color: number, roughness = 0.85, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
+  const containers = [0x2f5fa3, 0xb33a2a, 0x3c8a4a, 0xd49a2a];
+  return {
+    concrete: std(0x9a9a94, 0.9),
+    brick: std(0x8f6f55),
+    roof: std(0x505860, 0.6),
+    steel: std(0x6a7078, 0.5, 0.5),
+    post: std(0x555a60, 0.6, 0.4),
+    hall: std(0xb9bec4, 0.7, 0.2),
+    hallTrim: std(0x3d6f9e, 0.6, 0.3),
+    tank: std(0xd8d8d2, 0.5, 0.3),
+    chimney: std(0xa04a3a, 0.9),
+    pipe: std(0xc8a040, 0.5, 0.4),
+    pallet: std(0x9a7a50, 0.95),
+    container0: std(containers[0], 0.7, 0.3),
+    container1: std(containers[1], 0.7, 0.3),
+    container2: std(containers[2], 0.7, 0.3),
+    container3: std(containers[3], 0.7, 0.3),
+  };
+}
+
+const MEADOW_KEEP_OUT: [number, number, number][] = [
+  [-60, -55, 22],
+  [130, -30, 12],
+  [-45, 45, 14],
+  [17, -105, 12],
+];
+
+/** Where the factory's quay ends and the sea starts (z). */
+const SEA_Z = 70;
+
+/** Factory decoration without collision: sea, quay edge, road markings, hall floor and lights. */
+function addFactoryDecor(scene: THREE.Scene, rnd: () => number): void {
+  const flat = (x: number, z: number, w: number, d: number, color: number, y = 0.006, yaw = 0) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshLambertMaterial({ color }));
+    m.rotation.set(-Math.PI / 2, 0, yaw);
+    m.position.set(x, y, z);
+    m.receiveShadow = true;
+    scene.add(m);
+    return m;
+  };
+  // the sea beyond the quay
+  const sea = new THREE.Mesh(
+    new THREE.PlaneGeometry(4000, 2000),
+    new THREE.MeshStandardMaterial({ color: 0x24506e, roughness: 0.25, metalness: 0.2 }),
+  );
+  sea.rotation.x = -Math.PI / 2;
+  sea.position.set(0, 0.03, SEA_Z + 1000);
+  scene.add(sea);
+  flat(0, SEA_Z - 0.6, 4000, 1.2, 0xd8c040, 0.035); // quay edge stripe
+  // bollards along the quay (low, decorative)
+  const bollardMat = new THREE.MeshStandardMaterial({ color: 0x303438, roughness: 0.6, metalness: 0.4 });
+  const bollard = new THREE.CylinderGeometry(0.25, 0.3, 0.6, 10);
+  for (let x = -150; x <= 150; x += 15) {
+    const b = new THREE.Mesh(bollard, bollardMat);
+    b.position.set(x, 0.3, SEA_Z - 2);
+    b.castShadow = true;
+    scene.add(b);
+  }
+  // hall floor (painted) and a yellow walkway down the aisle edges
+  flat(0, -50, 59.6, 23.6, 0x5d7f6a, 0.004);
+  for (const z of [-53.5, -46.5]) flat(0, z, 58, 0.15, 0xe0c030, 0.008);
+  // yard roads: white lane edges and a few parking bays by the office
+  for (const [x, z, w, d] of [[-55, -10, 0.2, 70], [-20, 0, 70, 0.2], [55, -30, 0.2, 60], [10, 30, 120, 0.2]] as const) flat(x, z, w, d, 0xe8e8e0);
+  for (let i = 0; i < 8; i++) flat(-90 + i * 3, 46, 0.15, 5, 0xe8e8e0);
+  // oil stains and patches
+  for (let i = 0; i < 30; i++) {
+    const m = flat((rnd() - 0.5) * 200, (rnd() - 0.5) * 140 - 10, 1 + rnd() * 4, 1 + rnd() * 3, rnd() < 0.5 ? 0x4e4c48 : 0x6a6862, 0.005, rnd() * 3);
+    (m.material as THREE.MeshLambertMaterial).transparent = true;
+    (m.material as THREE.MeshLambertMaterial).opacity = 0.5;
+  }
+  // light panels under the hall roof, and the crane hook under the bridge girder
+  const lamp = new THREE.MeshBasicMaterial({ color: 0xfff6dc });
+  for (let x = -25; x <= 25; x += 10) {
+    for (const z of [-55, -45]) {
+      const p = new THREE.Mesh(new THREE.BoxGeometry(3, 0.08, 0.5), lamp);
+      p.position.set(x, 9.9, z);
+      scene.add(p);
+    }
+  }
+  const hook = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.8, 1.2), new THREE.MeshStandardMaterial({ color: 0xe0b020, roughness: 0.6 }));
+  hook.position.set(0, 7.9, -57);
+  hook.castShadow = true;
+  scene.add(hook);
+}
+
 function distToSegment(px: number, pz: number, ax: number, az: number, bx: number, bz: number): number {
   const dx = bx - ax, dz = bz - az;
   const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / (dx * dx + dz * dz)));
@@ -102,12 +231,13 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
   scene.add(sun, sun.target);
 
   // ---------------- ground
-  const grass = grassTexture();
-  grass.repeat.set(600, 600);
-  grass.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const paved = course.surface === 'paved';
+  const groundTex = paved ? pavedTexture() : grassTexture();
+  groundTex.repeat.setScalar(paved ? 250 : 600);
+  groundTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(4000, 4000, 100, 100),
-    new THREE.MeshLambertMaterial({ map: grass }),
+    new THREE.MeshLambertMaterial({ map: groundTex }),
   );
   ground.rotation.x = -Math.PI / 2;
   ground.receiveShadow = true;
@@ -150,52 +280,42 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
     grp.add(plate);
     scene.add(grp);
   });
-  // ---------------- scenery: buildings & structures (meadow)
-  const concrete = new THREE.MeshStandardMaterial({ color: 0x9a9a94, roughness: 0.9 });
-  const addBox = (x: number, y0: number, z: number, w: number, h: number, d: number, yaw: number, mat: THREE.Material) => {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-    m.position.set(x, y0 + h / 2, z);
-    m.rotation.y = yaw;
+  // ---------------- scenery: buildings & structures (data in scenery.ts, shared with the colliders)
+  const items = sceneryItems(course);
+  addSceneryColliders(collision, items);
+  const mats = sceneryMaterials();
+  const unitBox = new THREE.BoxGeometry(1, 1, 1);
+  const unitCyl = new THREE.CylinderGeometry(1, 1, 1, 24);
+  for (const it of items) {
+    const m = new THREE.Mesh(it.kind === 'box' ? unitBox : unitCyl, mats[it.mat]);
+    if (it.kind === 'box') {
+      m.position.set(it.x, it.y0 + it.h / 2, it.z);
+      m.scale.set(it.w, it.h, it.d);
+      m.rotation.y = it.yaw;
+    } else {
+      m.position.set(it.x, (it.y0 + it.y1) / 2, it.z);
+      m.scale.set(it.r, it.y1 - it.y0, it.r);
+    }
     m.castShadow = m.receiveShadow = true;
     scene.add(m);
-    collision.add(boxCollider(m.position, new THREE.Vector3(w / 2, h / 2, d / 2), yaw));
-  };
-  addBox(-60, 0, -55, 26, 9, 16, 0.35, new THREE.MeshStandardMaterial({ color: 0x8f6f55, roughness: 0.85 }));
-  addBox(-60, 9, -55, 26, 0.4, 16.6, 0.35, new THREE.MeshStandardMaterial({ color: 0x505860, roughness: 0.6 }));
-  addBox(130, 0, -30, 10, 32, 10, 0.1, concrete);
-  addBox(40, 0, -20, 0.5, 14, 0.5, 0, postMat);
-  addBox(60, 0, -40, 0.5, 18, 0.5, 0, postMat);
-  // shipping containers
-  const containerColors = [0x2f5fa3, 0xb33a2a, 0x3c8a4a, 0xd49a2a];
-  for (let i = 0; i < 6; i++) {
-    const mat = new THREE.MeshStandardMaterial({ color: containerColors[i % 4], roughness: 0.7, metalness: 0.3 });
-    const stack = i % 3 === 0 ? 2 : 1;
-    for (let s = 0; s < stack; s++) addBox(10 + i * 3, s * 2.6, -105 + (i % 2) * 0.6, 2.4, 2.6, 12, 0, mat);
   }
-  // fly-through frame ("bando")
-  const bx = -45, bz = 45, bs = 16, bh = 9;
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) addBox(bx + sx * bs / 2, 0, bz + sz * bs / 2, 0.8, bh, 0.8, 0, concrete);
-  for (const s of [-1, 1]) {
-    addBox(bx + s * bs / 2, bh, bz, 0.8, 0.8, bs + 0.8, 0, concrete);
-    addBox(bx, bh, bz + s * bs / 2, bs + 0.8, 0.8, 0.8, 0, concrete);
-  }
-  addBox(bx, 4, bz, bs, 0.4, 4, 0, concrete);
+  if (course.scenery === 'factory') addFactoryDecor(scene, rnd);
 
-  // ---------------- trees (instanced)
+  // ---------------- trees (instanced): a forest around the meadow, a few planted ones at the factory
   const trunks: THREE.Matrix4[] = [];
   const crowns: THREE.Matrix4[] = [];
   const crownColors: THREE.Color[] = [];
   // course line on the ground plan: trees and cones follow it
   const pts = course.gates.map((g) => [g.x, g.z]);
-  const obstacles = [
-    [-60, -55, 22],
-    [130, -30, 12],
-    [-45, 45, 14],
-    [17, -105, 12],
-  ];
+  const factory = course.scenery === 'factory';
+  // keep-out circles for trees (the meadow keeps its hand-made ones so its forest stays as it was)
+  const obstacles = factory ? sceneryFootprints(items) : MEADOW_KEEP_OUT;
+  const maxTrees = factory ? 40 : 420;
   let placed = 0;
-  for (let tries = 0; tries < 4000 && placed < 420; tries++) {
+  for (let tries = 0; tries < 4000 && placed < maxTrees; tries++) {
     const x = (rnd() - 0.5) * 420, z = (rnd() - 0.5) * 420;
+    // the factory: trees only along the outer edge of the site (and not in the sea)
+    if (factory && (Math.max(Math.abs(x - 0), Math.abs(z + 15)) < 120 || z > SEA_Z - 10)) continue;
     let ok = Math.hypot(x - start.pos.x, z - start.pos.z) > 14;
     for (let i = 0; ok && i < n; i++) {
       const a = pts[i], b = pts[(i + 1) % n];
@@ -239,9 +359,10 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
   scene.add(trunkMesh, crownMesh);
 
   // ---------------- distant hills (horizon reference)
-  const hillMat = new THREE.MeshStandardMaterial({ color: 0x5d7448, roughness: 1, flatShading: true });
+  const hillMat = new THREE.MeshStandardMaterial({ color: factory ? 0x66745e : 0x5d7448, roughness: 1, flatShading: true });
   for (let i = 0; i < 46; i++) {
     const ang = (i / 46) * Math.PI * 2 + rnd() * 0.1;
+    if (factory && Math.sin(ang) > 0.2) continue; // open sea to the south
     const dist = 650 + rnd() * 350;
     const r = 80 + rnd() * 140;
     const h = 30 + rnd() * 90;

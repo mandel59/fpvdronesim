@@ -69,6 +69,8 @@ const PROP_RADIUS = 0.0635;
 const PROP_HEIGHT = 0.015;
 /** Grass the props catch above the ground (m). */
 const GRASS_HEIGHT = 0.012;
+/** Ground cover height on pavement: a hair of tolerance for the prop-strike test, no drag. */
+const PAVED_HEIGHT = 0.002;
 
 export function thrustCurve(u: number): number {
   return THRUST_LIN * u + (1 - THRUST_LIN) * u * u;
@@ -167,6 +169,8 @@ export interface QuadConfig {
   vbatSagComp: number;
   /** take-off site elevation (m) */
   elevation: number;
+  /** what covers the ground: grass catches arms and props, pavement does not */
+  groundCover: 'grass' | 'paved';
 }
 
 interface Motor {
@@ -238,6 +242,8 @@ export class Quad {
   vbatSagComp = 0;
   /** take-off site elevation above sea level (m); air density follows elevation + height */
   elevation = 0;
+  /** height of what covers the ground (grass, or next to nothing on pavement) */
+  coverHeight = GRASS_HEIGHT;
   /** air density relative to sea level, updated every step */
   airDensity = 1;
   /**
@@ -311,6 +317,7 @@ export class Quad {
     if (cfg.turbulence !== undefined) this.turbulence = cfg.turbulence;
     if (cfg.vbatSagComp !== undefined) this.vbatSagComp = cfg.vbatSagComp;
     if (cfg.elevation !== undefined) this.elevation = cfg.elevation;
+    if (cfg.groundCover !== undefined) this.coverHeight = cfg.groundCover === 'grass' ? GRASS_HEIGHT : PAVED_HEIGHT;
   }
 
   /**
@@ -615,6 +622,7 @@ export class Quad {
    * skimming with its thrust carrying it still slows down; acting below the CG it also trips it.
    */
   private grassDrag(fw: Vector3, tau: Vector3): void {
+    if (this.coverHeight < GRASS_HEIGHT) return; // paved
     for (const c of this.contacts) {
       _rw.copy(c.o).applyQuaternion(this.q);
       _pc.addVectors(this.pos, _rw);
@@ -652,7 +660,7 @@ export class Quad {
       if (_tmp2.lengthSq() < 1e-8) continue; // disc horizontal (upside down level): rim all at one height
       _rw.addScaledVector(_tmp2.normalize(), PROP_RADIUS);
       _pc.addVectors(this.pos, _rw);
-      const depth = world.query(_pc, GRASS_HEIGHT, _n);
+      const depth = world.query(_pc, this.coverHeight, _n);
       if (depth <= 0) continue;
       const bite = Math.min(1, depth / 0.004);
       const f = PROP_STRIKE_FORCE * spin * bite;

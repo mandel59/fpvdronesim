@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { COURSES, courseById, DEFAULT_COURSE_ID } from '../src/courses';
 import { BestLaps, type KeyValueStore } from '../src/records';
-import { buildGates, courseStart } from '../src/track';
+import { Vector3 } from 'three';
+import { CollisionWorld } from '../src/collision';
+import { addSceneryColliders, sceneryItems } from '../src/scenery';
+import { buildGates, courseStart, gateParts, GATE_H } from '../src/track';
 
 class MemoryStore implements KeyValueStore {
   data = new Map<string, string>();
@@ -26,6 +29,35 @@ describe('courses', () => {
       // the start pad is not inside the first gate
       const s = courseStart(c).pos;
       expect(Math.hypot(s.x - c.gates[0].x, s.z - c.gates[0].z)).toBeGreaterThan(5);
+    }
+  });
+
+  it('keeps scenery out of every gate opening and off the start pad', () => {
+    for (const c of COURSES) {
+      const world = new CollisionWorld();
+      addSceneryColliders(world, sceneryItems(c));
+      const n = new Vector3();
+      for (const g of buildGates(c)) {
+        world.broadphase(g.center, 4);
+        // a 1 m ball in the opening touches nothing (the gate itself is not in this world)
+        const p = g.center.clone();
+        expect(world.query(p, 1, n), `${c.id} gate at ${g.center.x},${g.center.z}`).toBe(0);
+      }
+      const s = courseStart(c).pos.clone().setY(3.01);
+      world.broadphase(s, 4);
+      expect(world.query(s, 3, n), `${c.id} start`).toBe(0);
+    }
+  });
+
+  it('hangs a gate from above instead of standing it on legs', () => {
+    const fac = courseById('factory');
+    const i = fac.gates.findIndex((g) => g.hangTo !== undefined);
+    const g = buildGates(fac)[i];
+    const legs = gateParts(g).filter((p) => p.leg);
+    expect(legs).toHaveLength(2);
+    for (const l of legs) {
+      expect(l.y - l.h / 2).toBeGreaterThan(GATE_H / 2); // above the opening
+      expect(g.center.y + l.y + l.h / 2).toBeCloseTo(fac.gates[i].hangTo!, 6); // up to the girder
     }
   });
 

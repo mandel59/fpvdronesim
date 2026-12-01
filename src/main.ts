@@ -94,7 +94,7 @@ function resetDrone(): void {
 }
 
 function applySettings(): void {
-  quad.configure({ ...settings.quad, ...settings.sim, vbatSagComp: settings.fc.vbatSagComp, elevation: course.elevation });
+  quad.configure({ ...settings.quad, ...settings.sim, vbatSagComp: settings.fc.vbatSagComp, elevation: course.elevation, groundCover: course.surface });
   const ov = tutorial.overrides;
   if (ov) quad.configure(ov);
   fpvMount.rotation.set(THREE.MathUtils.degToRad(settings.quad.cameraTilt), 0, 0);
