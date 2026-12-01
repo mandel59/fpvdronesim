@@ -2,9 +2,10 @@ import * as THREE from 'three';
 import { Sky } from 'three/addons/objects/Sky.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CollisionWorld, cylCollider, sphereCollider } from './collision';
-import { addSceneryColliders, FACTORY, sceneryFootprints, sceneryItems, type SceneryMaterial } from './scenery';
+import { addSceneryColliders, FACTORY, sceneryFootprints, sceneryItems, WINDSOCK_POLE, windsockSpots, type SceneryMaterial } from './scenery';
 import type { Gate } from './race';
 import type { Course } from './courses';
+import type { WindModel } from './wind';
 import { addGateColliders, BAR, buildGates, courseStart, GATE_H, gateParts } from './track';
 
 export interface World {
@@ -17,6 +18,8 @@ export interface World {
   sun: THREE.DirectionalLight;
   sky: Sky;
   sunDir: THREE.Vector3;
+  /** windsock pivots (at the pole tops); the sock points along their local +X */
+  windsocks: THREE.Object3D[];
 }
 
 /**
@@ -447,8 +450,32 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
   }
   cones.flush(scene);
 
+  // windsocks: a striped cone on a swivel at the top of each pole (the poles are scenery)
+  const windsocks: THREE.Object3D[] = [];
+  const sockGeo = new THREE.CylinderGeometry(0.1, 0.22, 1.5, 12, 5, true); // wide mouth at the pole
+  sockGeo.rotateZ(-Math.PI / 2).translate(0.75, 0, 0); // along +X from the pivot
+  // red / white bands, as on airfield windsocks
+  const sockColors: number[] = [];
+  const pos = sockGeo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const band = Math.min(4, Math.floor((pos.getX(i) / 1.5) * 5 - 1e-6));
+    const c = new THREE.Color(band % 2 === 0 ? 0xe0401c : 0xf2f2ee);
+    sockColors.push(c.r, c.g, c.b);
+  }
+  sockGeo.setAttribute('color', new THREE.Float32BufferAttribute(sockColors, 3));
+  const sockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide, flatShading: true });
+  for (const p of windsockSpots(course)) {
+    const pivot = new THREE.Group();
+    pivot.position.set(p.x, p.y0 + WINDSOCK_POLE - 0.1, p.z);
+    const sock = new THREE.Mesh(sockGeo, sockMat);
+    sock.castShadow = true;
+    pivot.add(sock);
+    scene.add(pivot);
+    windsocks.push(pivot);
+  }
+
   const pilot = new THREE.Vector3(course.pilot.x, course.pilot.y, course.pilot.z);
-  return { course, collision, gates, gateMeshes, start, pilot, sun, sky, sunDir };
+  return { course, collision, gates, gateMeshes, start, pilot, sun, sky, sunDir, windsocks };
 }
 
 function numberSprite(num: number): THREE.Sprite {
@@ -491,5 +518,25 @@ export function highlightGates(w: World, next: number): void {
     } else {
       m.emissive.setHex(0x000000);
     }
+  });
+}
+
+const _sockWind = new THREE.Vector3();
+/**
+ * Points the windsocks downwind. A windsock fills out fully at about 15 kt (7.7 m/s) and hangs
+ * limp in calm air; each one flutters a little with the local gustiness.
+ */
+export function updateWindsocks(w: World, wind: WindModel, t: number): void {
+  w.windsocks.forEach((pivot, i) => {
+    const sig = wind.meanAt(pivot.position, _sockWind);
+    const ph = i * 1.7;
+    const flutter = 1 + (sig / Math.max(0.5, _sockWind.length())) * 0.8 * Math.sin(t * 1.3 + ph) * Math.sin(t * 0.37 + ph * 2);
+    const vx = _sockWind.x * flutter, vz = _sockWind.z * flutter;
+    const sp = Math.hypot(vx, vz);
+    const lift = Math.min(1, sp / 7.7);
+    if (sp > 0.05) pivot.rotation.y = Math.atan2(-vz, vx) + 0.08 * Math.sin(t * 2.1 + ph) * (sig > 0 ? 1 : 0);
+    // droop from hanging down (calm) to straight out (15 kt)
+    pivot.rotation.z = -(1 - lift) * 1.45;
+    pivot.rotation.order = 'YZX';
   });
 }

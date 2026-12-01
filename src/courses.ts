@@ -20,6 +20,8 @@ export interface GateSpec {
 /** Scenery sets the world builder knows how to make (see scenery.ts / world.ts). */
 export type SceneryId = 'meadow' | 'factory';
 
+import type { WindSpec } from './wind';
+
 /** What covers the ground: grass catches arms and props, pavement does not. */
 export type Surface = 'grass' | 'paved';
 
@@ -32,6 +34,8 @@ export interface Course {
   elevation: number;
   scenery: SceneryId;
   surface: Surface;
+  /** prevailing wind */
+  wind: WindSpec;
   /** gates in race order (a lap ends back through the first one) */
   gates: GateSpec[];
   /** take-off pad; yaw 0 faces -Z. Put it on the approach line of the first gate, facing it. */
@@ -48,6 +52,8 @@ export const COURSES: Course[] = [
     elevation: 0,
     scenery: 'meadow',
     surface: 'grass',
+    // a light breeze from the west-south-west over open grassland
+    wind: { speed: 2.5, from: 250, shear: 0.14, turbulence: 0.12 },
     gates: [
       { x: 0, z: -30, bottom: 0.3 },
       { x: 22, z: -62, bottom: 0.3 },
@@ -73,6 +79,8 @@ export const COURSES: Course[] = [
     elevation: 5,
     scenery: 'factory',
     surface: 'paved',
+    // sea breeze off the water to the south, over a built-up site
+    wind: { speed: 6, from: 180, shear: 0.22, turbulence: 0.15 },
     gates: [
       { x: -55, z: -20, bottom: 0.3 }, // yard in front of hall A
       { x: -75, z: -50, bottom: 1.5 }, // A: roller door

@@ -17,7 +17,9 @@ import { fcThrottle, fcThrottleInverse } from './fc';
 import { FLIGHT_MODES, loadSettings, saveSettings, STD_BUTTON_NAMES, type ButtonAction, type FlightMode, type ViewMode } from './settings';
 import { Tutorial, type TutorialCourseId } from './tutorial';
 import { SettingsUI } from './ui';
-import { buildWorld, highlightGates, updateWorld } from './world';
+import { buildWorld, highlightGates, updateWindsocks, updateWorld } from './world';
+import { indoorZones } from './scenery';
+import { configureWind, effectiveWind, WindGrid, WindModel, type WindGridMessage } from './wind';
 
 const PHYSICS_DT = 1 / 1000;
 const MAX_FRAME_DT = 0.05;
@@ -37,6 +39,26 @@ const world = buildWorld(scene, renderer, course);
 const bestLaps = new BestLaps(localStorage);
 
 const quad = new Quad();
+// wind: the course's prevailing wind; the grid around the buildings is solved in a worker
+const wind = new WindModel();
+quad.wind = wind;
+let windWorker: Worker | null = null;
+let windPending = NaN;
+/** (Re)configures the wind; asks the worker for a new field when the direction changes. */
+function applyWind(): void {
+  const spec = effectiveWind(course.wind, settings.wind);
+  configureWind(wind, spec, indoorZones(course));
+  if (wind.grid || windPending === spec.from || spec.speed <= 0) return;
+  windWorker ??= new Worker(new URL('./windWorker.ts', import.meta.url), { type: 'module' });
+  windWorker.onmessage = (e: MessageEvent<WindGridMessage>) => {
+    windPending = NaN;
+    const g = WindGrid.fromMessage(e.data);
+    if (g.from === wind.from) wind.grid = g;
+    else applyWind(); // the direction changed while it was solving
+  };
+  windPending = spec.from;
+  windWorker.postMessage({ courseId: course.id, from: spec.from });
+}
 const model = createDroneModel(quad.arm);
 const droneRoot = new THREE.Group();
 droneRoot.add(model.group);
@@ -95,8 +117,11 @@ function resetDrone(): void {
 
 function applySettings(): void {
   quad.configure({ ...settings.quad, ...settings.sim, vbatSagComp: settings.fc.vbatSagComp, elevation: course.elevation, groundCover: course.surface });
+  applyWind();
   const ov = tutorial.overrides;
   if (ov) quad.configure(ov);
+  // the tutorial teaches the basics in still air
+  if (ov) wind.speed = 0;
   fpvMount.rotation.set(THREE.MathUtils.degToRad(settings.quad.cameraTilt), 0, 0);
   stabilizer.reset();
   world.sun.castShadow = settings.graphics.shadows;
@@ -487,6 +512,7 @@ function frame(now: number): void {
   cam.updateMatrixWorld();
   cam.getWorldPosition(camPos);
   updateWorld(world, quad.pos, camPos);
+  updateWindsocks(world, wind, now / 1000);
   renderer.render(scene, cam);
 
   // sound
@@ -563,5 +589,5 @@ function frame(now: number): void {
 applySettings();
 resetDrone();
 tutorial.offerIfFirstVisit();
-if (import.meta.env.DEV) Object.assign(window, { __sim: { quad, settings, race, fpvCam, world, scene, model, audio, tutorial, demo, input, ui, renderer } });
+if (import.meta.env.DEV) Object.assign(window, { __sim: { quad, settings, race, fpvCam, world, scene, model, audio, tutorial, demo, input, ui, renderer, wind } });
 requestAnimationFrame(frame);

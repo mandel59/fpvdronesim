@@ -8,7 +8,18 @@ import { Quad } from '../src/quad';
 import { RaceTracker } from '../src/race';
 import { COURSES } from '../src/courses';
 import { addGateColliders, buildGates, courseStart } from '../src/track';
-import { addSceneryColliders, sceneryItems } from '../src/scenery';
+import { addSceneryColliders, indoorZones, sceneryItems } from '../src/scenery';
+import { configureWind, solveWindGrid, WindModel } from '../src/wind';
+import type { Course } from '../src/courses';
+
+// every demo test flies in the course's own wind, with the wind field around the buildings
+const grids = new Map(COURSES.map((c) => [c.id, solveWindGrid(c, c.wind.from)]));
+function courseWind(course: Course): WindModel {
+  const m = new WindModel();
+  configureWind(m, course.wind, indoorZones(course));
+  m.grid = grids.get(course.id)!;
+  return m;
+}
 
 const DT = 0.001;
 
@@ -19,6 +30,7 @@ function flyDemo(seconds: number, battery = false, vbatSagComp = 0, course = COU
   addGateColliders(world, gates);
   addSceneryColliders(world, sceneryItems(course));
   const quad = new Quad({ turbulence: 0.5, battery, crash: true, crashSpeed: 9, vbatSagComp, elevation: course.elevation, groundCover: course.surface });
+  quad.wind = courseWind(course);
   quad.reset(START.pos, START.yaw);
   quad.armed = true;
   const race = new RaceTracker(gates);
@@ -101,6 +113,7 @@ describe('autopilot demo', () => {
     addGateColliders(world, gates);
     addSceneryColliders(world, sceneryItems(course));
     const quad = new Quad({ turbulence: 0.5, battery: true, crash: true, crashSpeed: 9, twr: v.twr, mass: v.mass, dragScale: v.dragScale, motorTau: v.motorTau, elevation: course.elevation, groundCover: course.surface });
+    quad.wind = courseWind(course);
     quad.reset(start.pos, start.yaw);
     quad.armed = true;
     const cruise = demoCruiseSpeed(quad, v.cameraTilt);

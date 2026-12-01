@@ -246,9 +246,61 @@ function factory(): SceneryItem[] {
   return s;
 }
 
-/** The solid scenery of a course. */
+/** Axis-aligned box (m). */
+export interface Aabb {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+  z0: number;
+  z1: number;
+}
+
+/** Air inside buildings: no wind there (only what comes in through the openings). */
+export function indoorZones(course: Course): Aabb[] {
+  if (course.scenery !== 'factory') return [];
+  const { A, B, galleryZ: gz, galleryFloor: gf, galleryRoof: gr, galleryHalfW: gw } = FACTORY;
+  const hall = (b: typeof A): Aabb => ({ x0: b.x0 + 0.2, x1: b.x1 - 0.2, y0: 0, y1: b.h, z0: b.z0 + 0.2, z1: b.z1 - 0.2 });
+  return [hall(A), hall(B), { x0: A.x1, x1: B.x0, y0: gf, y1: gr, z0: gz - gw, z1: gz + gw }];
+}
+
+/** Windsocks (pole foot positions): one by the start pad, a few around the site. */
+export const WINDSOCK_POLE = 4;
+export function windsockSpots(course: Course): { x: number; y0: number; z: number }[] {
+  // by the pad: 6 m to the side (away from the line-of-sight pilot) and 2 m ahead, where the pilot
+  // sees it beside the pad, clear of the line the quad takes off along
+  const { x, z, yaw } = course.start;
+  const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+  const side = course.scenery === 'factory' ? -6 : 6; // + = left of the take-off heading
+  const pad = { x: x + fx * 2 + fz * side, y0: 0, z: z + fz * 2 - fx * side };
+  if (course.scenery === 'factory') return [pad, { x: 10, y0: 0, z: 62 }, { x: 40, y0: FACTORY.B.h + 0.5, z: -110 }, { x: -110, y0: 0, z: -40 }];
+  return [pad, { x: -30, y0: 0, z: 45 }];
+}
+
+/** The solid scenery of a course (with the windsock poles). */
 export function sceneryItems(course: Course): SceneryItem[] {
-  return course.scenery === 'factory' ? factory() : meadow();
+  const items = course.scenery === 'factory' ? factory() : meadow();
+  for (const p of windsockSpots(course)) items.push(cyl(p.x, p.z, p.y0, p.y0 + WINDSOCK_POLE, 0.05, 'post'));
+  return items;
+}
+
+/**
+ * Bluff bodies for the wind's wake rules: the big things standing on the ground, each building as
+ * a whole (not wall by wall); thin posts, things indoors and raised structures make no wake.
+ */
+export function windBodies(course: Course): SceneryItem[] {
+  const indoor = indoorZones(course);
+  const isIndoor = (x: number, z: number) => indoor.some((b) => x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1);
+  const bodies = sceneryItems(course).filter((it) => {
+    if (it.y0 > 1 || it.mat === 'hall' || it.mat === 'hallTrim') return false;
+    const height = it.kind === 'box' ? it.h : it.y1 - it.y0;
+    const thin = it.kind === 'box' ? Math.min(it.w, it.d) < 1.5 : it.r < 0.75;
+    return height >= 2.5 && !thin && !isIndoor(it.x, it.z);
+  });
+  if (course.scenery === 'factory') {
+    for (const b of [FACTORY.A, FACTORY.B]) bodies.push(box((b.x0 + b.x1) / 2, 0, (b.z0 + b.z1) / 2, b.x1 - b.x0, b.h, b.z1 - b.z0, 0, 'hall'));
+  }
+  return bodies;
 }
 
 export function addSceneryColliders(collision: CollisionWorld, items: readonly SceneryItem[]): void {

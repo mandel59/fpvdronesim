@@ -1,4 +1,5 @@
 import { COURSES, courseById, DEFAULT_COURSE_ID, lapLength } from './courses';
+import { compassName } from './wind';
 import { applyPreset, matchingPreset, PRESETS } from './presets';
 import { fmtTime } from './hud';
 import { airDensityRatio } from './quad';
@@ -1159,6 +1160,7 @@ export class SettingsUI {
         ['名前', c.name],
         ['説明', c.description],
         ['標高', `${c.elevation} m（空気の密度 海面の ${Math.round(airDensityRatio(c.elevation) * 100)}%）`],
+        ['風', `${compassName(c.wind.from)}から ${c.wind.speed} m/s（高さ 10 m、シミュレーションタブで変更できます）`],
         ['地面', c.surface === 'grass' ? '草地（低く飛ぶとアームやプロペラが草に引っかかる）' : '舗装（草の抵抗がないので、接地すると草地より滑りやすい）'],
         ['ゲート数', `${c.gates.length}`],
         ['1 周の距離', `約 ${Math.round(lapLength(c))} m（ゲートを結んだ長さ）`],
@@ -1182,11 +1184,39 @@ export class SettingsUI {
       this.checkbox('クラッシュ判定', () => m.crash, (v) => (m.crash = v), () => this.D.sim.crash),
       this.slider('クラッシュ速度', 2, 25, 0.5, () => m.crashSpeed, (v) => (m.crashSpeed = v), (v) => `${v} m/s`, () => this.D.sim.crashSpeed),
       this.checkbox('バッテリー消耗・電圧降下', () => m.battery, (v) => (m.battery = v), () => this.D.sim.battery),
-      this.slider('乱気流', 0, 2, 0.05, () => m.turbulence, (v) => (m.turbulence = v), (v) => v.toFixed(2), () => this.D.sim.turbulence),
+      this.slider('機体まわりの乱れ', 0, 2, 0.05, () => m.turbulence, (v) => (m.turbulence = v), (v) => v.toFixed(2), () => this.D.sim.turbulence),
+      el('p', { className: 'hint', textContent: '風とは別に、プロペラの後流や機体自身の乱流で受ける細かな揺れです。' }),
+      ...this.buildWind(),
       el('h3', { textContent: 'サウンド' }),
       this.checkbox('モーター音', () => this.s.audio.enabled, (v) => (this.s.audio.enabled = v), () => this.D.audio.enabled),
       this.slider('音量', 0, 1, 0.05, () => this.s.audio.volume, (v) => (this.s.audio.volume = v), (v) => `${Math.round(v * 100)}%`, () => this.D.audio.volume),
     ]);
+  }
+
+  /** Wind: the course's prevailing wind, scaled and turned. */
+  private buildWind(): HTMLElement[] {
+    const w = this.s.wind;
+    const course = () => courseById(this.s.courseId).wind;
+    const dirs: [string, string][] = [['-1', 'コースの既定'], ...[0, 45, 90, 135, 180, 225, 270, 315].map((d) => [String(d), `${compassName(d)}から`] as [string, string])];
+    return [
+      el('h3', { textContent: '風' }),
+      this.slider('風の強さ', 0, 2.5, 0.05, () => w.strength, (v) => (w.strength = v), (v) => (v === 0 ? '無風' : `${(course().speed * v).toFixed(1)} m/s（コース既定の ${Math.round(v * 100)}%）`), () => this.D.wind.strength),
+      el('p', {
+        className: 'hint',
+        textContent:
+          '高さ 10 m での平均風速です。地面に近いほど弱く、高いほど強くなります。建物やタンクの風下は風が弱まって乱れ、屋根の上や建物の間では強まり、屋内は無風です（コースの建物から風の流れを計算しています）。空気抵抗とプロペラに当たる風は機体の対気速度で計算するので、風に流され、ホバリングには風上へ傾ける必要があります。',
+      }),
+      this.select(
+        '風向',
+        dirs,
+        () => String(w.direction) as string,
+        (v) => (w.direction = Number(v)),
+        () => String(this.D.wind.direction),
+      ),
+      el('p', { className: 'hint', textContent: `風が吹いてくる方角です。コースの既定は「${compassName(course().from)}から」。スタート台の横などにある吹き流しで、その場所の風向きと強さが分かります（約 7.7 m/s でまっすぐに伸びます）。` }),
+      this.slider('突風', 0, 2, 0.05, () => w.gust, (v) => (w.gust = v), (v) => (v === 0 ? 'なし' : `×${v.toFixed(2)}`), () => this.D.wind.gust),
+      el('p', { className: 'hint', textContent: '平均風速に対する風の揺らぎの大きさです。建物の風下では特に強くなります。' }),
+    ];
   }
 
   private buildHelp(): HTMLElement {

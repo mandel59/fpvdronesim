@@ -1,4 +1,5 @@
 import { Quaternion, Vector3 } from 'three';
+import type { WindModel } from './wind';
 import type { CollisionWorld } from './collision';
 import { sagMotorRange } from './fc';
 
@@ -69,6 +70,8 @@ const PROP_RADIUS = 0.0635;
 const PROP_HEIGHT = 0.015;
 /** Grass the props catch above the ground (m). */
 const GRASS_HEIGHT = 0.012;
+/** Angular-acceleration noise per m/s of gust sd: the gust differs across the props (rad/s² per m/s). */
+const GUST_TORQUE = 25;
 /** Ground cover height on pavement: a hair of tolerance for the prop-strike test, no drag. */
 const PAVED_HEIGHT = 0.002;
 
@@ -240,6 +243,10 @@ export class Quad {
   batteryEnabled = true;
   turbulence = 0.5;
   vbatSagComp = 0;
+  /** wind field (null = still air); its total is the air velocity at the quad */
+  wind: WindModel | null = null;
+  /** air velocity at the quad at the last step (m/s, world): mean wind + gust */
+  readonly windVel = new Vector3();
   /** take-off site elevation above sea level (m); air density follows elevation + height */
   elevation = 0;
   /** height of what covers the ground (grass, or next to nothing on pavement) */
@@ -477,7 +484,12 @@ export class Quad {
 
     // ---------------- motors & forces
     const kLag = 1 - Math.exp(-dt / this.motorTau);
-    _vb.copy(this.vel).applyQuaternion(_qInv);
+    // the air moves too: drag and prop inflow work on the velocity through the air
+    if (this.wind?.active) {
+      this.wind.update(this.pos, _vb.subVectors(this.vel, this.windVel).length(), dt);
+      this.windVel.copy(this.wind.total);
+    } else this.windVel.set(0, 0, 0);
+    _vb.subVectors(this.vel, this.windVel).applyQuaternion(_qInv);
     _fb.set(0, 0, 0);
     _tau.set(0, 0, 0);
     // electrical load: power ~ thrust^1.3 (prop + motor efficiency, between ideal 1.5 and real low-load
@@ -521,7 +533,9 @@ export class Quad {
       this.noise.x += (gauss() - this.noise.x) * k;
       this.noise.y += (gauss() - this.noise.y) * k;
       this.noise.z += (gauss() - this.noise.z) * k;
-      const amp = this.turbulence * (60 + 6 * this.vel.length()) * (active ? 1 : 0.2);
+      // dirty air (prop wash, the frame's own wake) plus the gusts' uneven push across the props
+      const gustTorque = this.wind?.active ? GUST_TORQUE * this.wind.sigma : 0;
+      const amp = (this.turbulence * (60 + 6 * this.vel.length()) + gustTorque) * (active ? 1 : 0.2);
       _tau.x += I.x * this.noise.x * amp;
       _tau.y += I.y * this.noise.y * amp * 0.5;
       _tau.z += I.z * this.noise.z * amp;

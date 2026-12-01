@@ -115,6 +115,15 @@ export interface Settings {
     trainerLimit: number;
     showSticks: boolean;
   };
+  /** wind: the course's prevailing wind, scaled / turned */
+  wind: {
+    /** multiplier on the course's wind speed (0 = calm) */
+    strength: number;
+    /** direction it blows from (deg), or -1 for the course's own */
+    direction: number;
+    /** multiplier on the gustiness */
+    gust: number;
+  };
   graphics: {
     shadows: boolean;
     pixelRatio: number;
@@ -289,6 +298,11 @@ export function defaultSettings(): Settings {
       maxAngle: 55,
       trainerLimit: 20,
       showSticks: false,
+    },
+    wind: {
+      strength: 1,
+      direction: -1,
+      gust: 1,
     },
     graphics: {
       shadows: true,

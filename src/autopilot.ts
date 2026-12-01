@@ -73,6 +73,7 @@ export class Autopilot {
   private opts: AutopilotOptions;
 
   private readonly _acc = new Vector3();
+  private readonly _air = new Vector3();
   private readonly _vDes = new Vector3();
   private readonly _up = new Vector3();
   private readonly _back = new Vector3();
@@ -329,9 +330,11 @@ export class Autopilot {
     // desired acceleration: centripetal feed-forward + velocity feedback + drag compensation
     const acc = this._acc.copy(ahead.k).multiplyScalar(vRef * vRef);
     acc.addScaledVector(this._up.subVectors(vDes, quad.vel), this.velGain);
-    const sp = quad.vel.length();
-    // drag compensation from the quad's own (forward-axis) drag model, so it stays right if that changes
-    acc.addScaledVector(quad.vel, ((quad.dragLin.z + quad.dragQuad.z * sp) * quad.dragScale * quad.airDensity) / quad.mass);
+    // drag compensation from the quad's own (forward-axis) drag model, so it stays right if that
+    // changes; drag goes with the velocity through the air, so this also leans into the wind
+    const air = this._air.subVectors(quad.vel, quad.windVel);
+    const sp = air.length();
+    acc.addScaledVector(air, ((quad.dragLin.z + quad.dragQuad.z * sp) * quad.dragScale * quad.airDensity) / quad.mass);
     // integrate only in the air and near the path height: winding up during take-off overshoots the climb
     if (!quad.grounded && Math.abs(errY) < 1) this.vertI = Math.max(-4, Math.min(12, this.vertI + (vDes.y - quad.vel.y) * 4 * dt));
     acc.y += this.vertI;
