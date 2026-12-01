@@ -133,7 +133,10 @@ const SEA_Z = 70;
 /** Factory decoration without collision: sea, quay edge, road markings, hall floor and lights. */
 function addFactoryDecor(scene: THREE.Scene, rnd: () => number): void {
   const flat = (x: number, z: number, w: number, d: number, color: number, y = 0.006, yaw = 0) => {
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), new THREE.MeshLambertMaterial({ color }));
+    // painted on the ground: drawn in front of it by depth offset rather than by height, which
+    // z-fights in the distance
+    const mat = new THREE.MeshLambertMaterial({ color, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), mat);
     m.rotation.set(-Math.PI / 2, 0, yaw);
     m.position.set(x, y, z);
     m.receiveShadow = true;
@@ -146,7 +149,7 @@ function addFactoryDecor(scene: THREE.Scene, rnd: () => number): void {
     new THREE.MeshStandardMaterial({ color: 0x24506e, roughness: 0.25, metalness: 0.2 }),
   );
   sea.rotation.x = -Math.PI / 2;
-  sea.position.set(0, 0.03, SEA_Z + 1000);
+  sea.position.set(0, 0, SEA_Z + 1000); // starts where the land plane ends
   scene.add(sea);
   flat(0, SEA_Z - 0.6, 4000, 1.2, 0xd8c040, 0.035); // quay edge stripe
   // bollards along the quay (low, decorative)
@@ -233,13 +236,17 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
   // ---------------- ground
   const paved = course.surface === 'paved';
   const groundTex = paved ? pavedTexture() : grassTexture();
-  groundTex.repeat.setScalar(paved ? 250 : 600);
+  // the land ends at the quay where there is a sea, so the two never overlap (no z-fighting)
+  const landEnd = course.scenery === 'factory' ? SEA_Z : 2000;
+  const landDepth = landEnd + 2000;
+  groundTex.repeat.set(paved ? 250 : 600, ((paved ? 250 : 600) * landDepth) / 4000);
   groundTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
   const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(4000, 4000, 100, 100),
+    new THREE.PlaneGeometry(4000, landDepth, 100, Math.max(1, Math.round((100 * landDepth) / 4000))),
     new THREE.MeshLambertMaterial({ map: groundTex }),
   );
   ground.rotation.x = -Math.PI / 2;
+  ground.position.z = landEnd - landDepth / 2;
   ground.receiveShadow = true;
   scene.add(ground);
 
