@@ -1018,6 +1018,7 @@ export class SettingsUI {
 
   private buildQuad(): HTMLElement {
     const q = this.s.quad;
+    const sim = this.s.sim;
     return el('div', {}, [
       this.buildPresets(),
       el('h3', { textContent: '機体' }),
@@ -1027,6 +1028,25 @@ export class SettingsUI {
       this.slider('空気抵抗', 0.3, 2.5, 0.05, () => q.dragScale, (v) => (q.dragScale = v), (v) => `×${v.toFixed(2)}`, () => this.D.quad.dragScale),
       this.slider('カメラ角度', 0, 70, 1, () => q.cameraTilt, (v) => (q.cameraTilt = v), (v) => `${v}°`, () => this.D.quad.cameraTilt),
       el('p', { className: 'hint', textContent: 'FPV カメラを機体に取り付ける上向きの角度です。速く飛ぶ機体ほど大きくします（前傾して飛ぶので）。' }),
+      el('h3', { textContent: 'フライトモード' }),
+      this.select<FlightMode>(
+        'モード',
+        [
+          ['angle', 'アングル（自動水平）'],
+          ['trainer', 'アクロトレーナー（傾き制限つきアクロ）'],
+          ['acro', 'アクロ（Rate）'],
+        ],
+        () => sim.mode,
+        (v) => (sim.mode = v),
+        () => this.D.sim.mode,
+      ),
+      el('p', {
+        className: 'hint',
+        textContent:
+          'アクロトレーナー：アクロと同じ操作感で、傾きが制限角を超えないように止めます（Betaflight の Acro Trainer）。モードは M キー / X ボタンで順に切り替わります。',
+      }),
+      this.slider('アングル最大傾き', 20, 85, 1, () => sim.maxAngle, (v) => (sim.maxAngle = v), (v) => `${v}°`, () => this.D.sim.maxAngle),
+      this.slider('トレーナー制限角', 10, 80, 1, () => sim.trainerLimit, (v) => (sim.trainerLimit = v), (v) => `${v}°`, () => this.D.sim.trainerLimit),
     ]);
   }
 
@@ -1149,24 +1169,6 @@ export class SettingsUI {
   private buildSim(): HTMLElement {
     const m = this.s.sim;
     return el('div', {}, [
-      this.select<FlightMode>(
-        'フライトモード',
-        [
-          ['angle', 'アングル（自動水平）'],
-          ['trainer', 'アクロトレーナー（傾き制限つきアクロ）'],
-          ['acro', 'アクロ（Rate）'],
-        ],
-        () => m.mode,
-        (v) => (m.mode = v),
-        () => this.D.sim.mode,
-      ),
-      el('p', {
-        className: 'hint',
-        textContent:
-          'アクロトレーナー：アクロと同じ操作感で、傾きが制限角を超えないように止めます（Betaflight の Acro Trainer）。モードは M キー / X ボタンで順に切り替わります。',
-      }),
-      this.slider('アングル最大傾き', 20, 85, 1, () => m.maxAngle, (v) => (m.maxAngle = v), (v) => `${v}°`, () => this.D.sim.maxAngle),
-      this.slider('トレーナー制限角', 10, 80, 1, () => m.trainerLimit, (v) => (m.trainerLimit = v), (v) => `${v}°`, () => this.D.sim.trainerLimit),
       this.checkbox('クラッシュ判定', () => m.crash, (v) => (m.crash = v), () => this.D.sim.crash),
       this.slider('クラッシュ速度', 2, 25, 0.5, () => m.crashSpeed, (v) => (m.crashSpeed = v), (v) => `${v} m/s`, () => this.D.sim.crashSpeed),
       this.checkbox('バッテリー消耗・電圧降下', () => m.battery, (v) => (m.battery = v), () => this.D.sim.battery),
