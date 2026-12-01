@@ -326,7 +326,8 @@ export class Autopilot {
     const acc = this._acc.copy(ahead.k).multiplyScalar(vRef * vRef);
     acc.addScaledVector(this._up.subVectors(vDes, quad.vel), this.velGain);
     const sp = quad.vel.length();
-    acc.addScaledVector(quad.vel, ((0.03 * sp + 0.1) * quad.dragScale) / quad.mass);
+    // drag compensation from the quad's own (forward-axis) drag model, so it stays right if that changes
+    acc.addScaledVector(quad.vel, ((quad.dragLin.z + quad.dragQuad.z * sp) * quad.dragScale * quad.airDensity) / quad.mass);
     // integrate only in the air and near the path height: winding up during take-off overshoots the climb
     if (!quad.grounded && Math.abs(errY) < 1) this.vertI = Math.max(-4, Math.min(12, this.vertI + (vDes.y - quad.vel.y) * 4 * dt));
     acc.y += this.vertI;

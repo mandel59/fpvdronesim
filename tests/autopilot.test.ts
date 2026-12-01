@@ -103,8 +103,8 @@ describe('autopilot demo', () => {
     quad.armed = true;
     const cruise = demoCruiseSpeed(quad, v.cameraTilt);
     // a low beginner camera means a slow demo, the standard camera a faster one
-    if (preset.id === 'beginner') expect(cruise).toBeLessThan(12);
-    else expect(cruise).toBeGreaterThan(12);
+    if (preset.id === 'beginner') expect(cruise).toBeLessThan(17);
+    else expect(cruise).toBeGreaterThan(17);
     const race = new RaceTracker(gates);
     const ap = new Autopilot({ maxSpeed: cruise });
     ap.reset(start.pos);

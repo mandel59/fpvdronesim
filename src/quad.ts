@@ -218,8 +218,14 @@ export class Quad {
   idle = 0.05;
   /** Prop drag torque / thrust ratio (m) */
   yawCoef = 0.016;
-  dragLin = new Vector3(0.08, 0.1, 0.08);
-  dragQuad = new Vector3(0.018, 0.035, 0.018);
+  /**
+   * Body-frame drag, F = lin v + quad v|v| per axis (x side, y top, z front), N per m/s and N per (m/s)².
+   * Calibrated to a 5-inch quad: frontal CdA ~0.015 m² (quad.z 0.009), top ~0.033 m² with the props
+   * (quad.y 0.02), plus a linear rotor-drag term. Gives ~137 km/h level top speed at TWR 7, ~106 km/h
+   * full-throttle climb and ~16 m/s flat free fall.
+   */
+  dragLin = new Vector3(0.04, 0.07, 0.04);
+  dragQuad = new Vector3(0.009, 0.02, 0.009);
   dragScale = 1;
   angularDamping = 0.0004;
   kp = new Vector3(25, 25, 25);
