@@ -495,7 +495,6 @@ function frame(now: number): void {
   const radial = dist > 0.01 ? tmp.subVectors(quad.pos, camPos).dot(quad.vel) / dist : 0;
   for (let i = 0; i < 4; i++) motorRpm[i] = quad.motorRpm(i);
   audio.update({
-    motors: quad.motor,
     rpm: motorRpm,
     speed: quad.vel.length(),
     distance: dist,
@@ -504,7 +503,7 @@ function frame(now: number): void {
     active: running,
   });
   if (quad.lastImpact > 0) {
-    if (settings.audio.enabled) audio.impact(quad.lastImpact, settings.audio.volume / (1 + dist / 6));
+    if (settings.audio.enabled) audio.impact(quad.lastImpact, dist);
     if (quad.lastImpact > 2) input.rumble(quad.crashed ? 1 : quad.lastImpact / 10, quad.crashed ? 400 : 120);
     quad.lastImpact = 0;
   }
