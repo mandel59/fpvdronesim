@@ -38,7 +38,11 @@ class MeshBatch {
   private readonly p = new THREE.Vector3();
   private readonly sc = new THREE.Vector3();
 
-  constructor(private shadows: { cast: boolean; receive: boolean }) {}
+  /**
+   * @param worldUV metres per texture repeat: texture coordinates from the world position (side
+   *   faces get height as v), so rock strata run level and continuous across every block
+   */
+  constructor(private shadows: { cast: boolean; receive: boolean }, private worldUV = 0) {}
 
   /** Adds geo (copied) placed by a matrix. */
   addMatrix(geo: THREE.BufferGeometry, mat: THREE.Material, matrix: THREE.Matrix4): void {
@@ -47,6 +51,14 @@ class MeshBatch {
     // non-indexed copies so every shape merges with every other regardless of how it was built
     const g = (geo.index ? geo.toNonIndexed() : geo.clone()).applyMatrix4(matrix);
     for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal' && name !== 'uv') g.deleteAttribute(name);
+    if (this.worldUV > 0) {
+      const p = g.attributes.position, n = g.attributes.normal, uv = g.attributes.uv, k = 1 / this.worldUV;
+      for (let i = 0; i < p.count; i++) {
+        const nx = Math.abs(n.getX(i)), ny = Math.abs(n.getY(i)), nz = Math.abs(n.getZ(i));
+        if (ny > 0.7) uv.setXY(i, p.getX(i) * k, p.getZ(i) * k);
+        else uv.setXY(i, (nx > nz ? p.getZ(i) : p.getX(i)) * k, p.getY(i) * k);
+      }
+    }
     list.push(g);
   }
 
@@ -151,6 +163,66 @@ function pavedTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** Red sandstone strata: level bands of colour (v = height), streaked along them. */
+function strataTexture(): THREE.CanvasTexture {
+  const W = 128, H = 512;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d')!;
+  const rnd = mulberry32(31);
+  const tones = ['#b5563a', '#c8714a', '#a34a33', '#d39a6a', '#8c3f2c', '#bf6440', '#e0b088'];
+  for (let y = 0; y < H; ) {
+    const h = 6 + rnd() * 40;
+    g.fillStyle = tones[Math.floor(rnd() * tones.length)];
+    g.fillRect(0, y, W, h + 1);
+    y += h;
+  }
+  for (let i = 0; i < 3000; i++) {
+    const l = 25 + rnd() * 35;
+    g.fillStyle = `hsla(${12 + rnd() * 16}, 45%, ${l}%, 0.35)`;
+    g.fillRect(rnd() * W, rnd() * H, 2 + rnd() * 18, 1 + rnd() * 2);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** Desert sand and grit with faint wind ripples. */
+function sandTexture(): THREE.CanvasTexture {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#c08458';
+  g.fillRect(0, 0, size, size);
+  const rnd = mulberry32(13);
+  for (let i = 0; i < 26000; i++) {
+    g.fillStyle = `hsl(${18 + rnd() * 14}, ${35 + rnd() * 20}%, ${38 + rnd() * 22}%)`;
+    g.fillRect(rnd() * size, rnd() * size, 1 + rnd() * 1.5, 1 + rnd() * 1.5);
+  }
+  g.strokeStyle = 'rgba(90,45,25,0.12)';
+  g.lineWidth = 2;
+  for (let y = 0; y < size; y += 10 + rnd() * 8) {
+    g.beginPath();
+    for (let x = 0; x <= size; x += 16) g.lineTo(x, y + Math.sin(x * 0.05 + y) * 3);
+    g.stroke();
+  }
+  for (let i = 0; i < 50; i++) {
+    const x = rnd() * size, y = rnd() * size, r = 10 + rnd() * 40;
+    const grad = g.createRadialGradient(x, y, 0, x, y, r);
+    grad.addColorStop(0, `rgba(${rnd() < 0.5 ? '120,60,35' : '220,170,120'},0.18)`);
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = grad;
+    g.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 /** Materials for the scenery data (scenery.ts). */
 function sceneryMaterials(): Record<SceneryMaterial, THREE.Material> {
   const std = (color: number, roughness = 0.85, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
@@ -172,6 +244,7 @@ function sceneryMaterials(): Record<SceneryMaterial, THREE.Material> {
     gallery: std(0x8a929a, 0.7, 0.3),
     grating: std(0x707a70, 0.6, 0.5),
     forklift: std(0xe0b020, 0.6),
+    rock: new THREE.MeshStandardMaterial({ map: strataTexture(), roughness: 0.95, flatShading: true }),
     container0: std(containers[0], 0.7, 0.3),
     container1: std(containers[1], 0.7, 0.3),
     container2: std(containers[2], 0.7, 0.3),
@@ -284,20 +357,23 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
   const sky = new Sky();
   sky.scale.setScalar(4000);
   const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(90 - 38), THREE.MathUtils.degToRad(140));
+  const desert = course.scenery === 'canyon';
   const u = sky.material.uniforms;
-  u.turbidity.value = 2.5;
-  u.rayleigh.value = 1.2;
-  u.mieCoefficient.value = 0.003;
+  // the canyon: dry, dusty desert air (more haze, warmer)
+  u.turbidity.value = desert ? 5 : 2.5;
+  u.rayleigh.value = desert ? 0.9 : 1.2;
+  u.mieCoefficient.value = desert ? 0.006 : 0.003;
   u.mieDirectionalG.value = 0.85;
   if (u.cloudCoverage) u.cloudCoverage.value = 0.25;
   if (u.cloudDensity) u.cloudDensity.value = 0.3;
   u.sunPosition.value.copy(sunDir);
   root.add(sky);
-  scene.fog = new THREE.Fog(0xb8cbe0, 120, 1500);
+  scene.fog = desert ? new THREE.Fog(0xd9c2a2, 150, 1400) : new THREE.Fog(0xb8cbe0, 120, 1500);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.6;
 
-  root.add(new THREE.HemisphereLight(0xcfe3ff, 0x4a5a3a, 1.4));
+  // sky light from above, light bounced off the ground from below (red sand bounces warm light)
+  root.add(desert ? new THREE.HemisphereLight(0xf0e2d0, 0x8a5a3a, 1.3) : new THREE.HemisphereLight(0xcfe3ff, 0x4a5a3a, 1.4));
   const sun = new THREE.DirectionalLight(0xfff1dd, 3.2);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
@@ -311,8 +387,8 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
   root.add(sun, sun.target);
 
   // ---------------- ground
-  const paved = course.surface === 'paved';
-  const groundTex = paved ? pavedTexture() : grassTexture();
+  const paved = course.surface !== 'grass';
+  const groundTex = course.surface === 'sand' ? sandTexture() : paved ? pavedTexture() : grassTexture();
   // the land ends at the quay where there is a sea, so the two never overlap (no z-fighting)
   const landEnd = course.scenery === 'factory' ? SEA_Z : 2000;
   const landDepth = landEnd + 2000;
@@ -370,11 +446,14 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
   const mats = sceneryMaterials();
   const unitCyl = new THREE.CylinderGeometry(1, 1, 1, 24);
   const sceneryBatch = new MeshBatch({ cast: true, receive: true });
+  const rockBatch = new MeshBatch({ cast: true, receive: true }, 24);
   for (const it of items) {
-    if (it.kind === 'box') sceneryBatch.add(unitBox, mats[it.mat], it.x, it.y0 + it.h / 2, it.z, 0, it.yaw, 0, it.w, it.h, it.d);
-    else sceneryBatch.add(unitCyl, mats[it.mat], it.x, (it.y0 + it.y1) / 2, it.z, 0, 0, 0, it.r, it.y1 - it.y0, it.r);
+    const batch = it.mat === 'rock' ? rockBatch : sceneryBatch;
+    if (it.kind === 'box') batch.add(unitBox, mats[it.mat], it.x, it.y0 + it.h / 2, it.z, 0, it.yaw, 0, it.w, it.h, it.d);
+    else batch.add(unitCyl, mats[it.mat], it.x, (it.y0 + it.y1) / 2, it.z, 0, 0, 0, it.r, it.y1 - it.y0, it.r);
   }
   sceneryBatch.flush(root);
+  rockBatch.flush(root);
   if (course.scenery === 'factory') addFactoryDecor(root, rnd);
 
   // ---------------- trees (instanced): a forest around the meadow, a few planted ones at the factory
@@ -386,7 +465,8 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
   const factory = course.scenery === 'factory';
   // keep-out circles for trees (the meadow keeps its hand-made ones so its forest stays as it was)
   const obstacles = factory ? sceneryFootprints(items) : MEADOW_KEEP_OUT;
-  const maxTrees = factory ? 40 : 420;
+  // (no trees in the desert canyon)
+  const maxTrees = desert ? 0 : factory ? 40 : 420;
   let placed = 0;
   for (let tries = 0; tries < 4000 && placed < maxTrees; tries++) {
     const x = (rnd() - 0.5) * 420, z = (rnd() - 0.5) * 420;
@@ -435,9 +515,10 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
   root.add(trunkMesh, crownMesh);
 
   // ---------------- distant hills (horizon reference)
-  const hillMat = new THREE.MeshStandardMaterial({ color: factory ? 0x66745e : 0x5d7448, roughness: 1, flatShading: true });
+  // (round hills; flat-topped red mesas around the canyon)
+  const hillMat = new THREE.MeshStandardMaterial({ color: desert ? 0x9c5236 : factory ? 0x66745e : 0x5d7448, roughness: 1, flatShading: true });
   const hills = new MeshBatch({ cast: false, receive: false });
-  const hillCone = new THREE.ConeGeometry(1, 1, 9, 1);
+  const hillCone = desert ? new THREE.CylinderGeometry(0.72, 1, 1, 7, 1) : new THREE.ConeGeometry(1, 1, 9, 1);
   for (let i = 0; i < 46; i++) {
     const ang = (i / 46) * Math.PI * 2 + rnd() * 0.1;
     if (factory && Math.sin(ang) > 0.2) continue; // open sea to the south

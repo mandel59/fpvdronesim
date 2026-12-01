@@ -18,12 +18,12 @@ export interface GateSpec {
 }
 
 /** Scenery sets the world builder knows how to make (see scenery.ts / world.ts). */
-export type SceneryId = 'meadow' | 'factory';
+export type SceneryId = 'meadow' | 'factory' | 'canyon';
 
 import type { WindSpec } from './wind';
 
 /** What covers the ground: grass catches arms and props, pavement does not. */
-export type Surface = 'grass' | 'paved';
+export type Surface = 'grass' | 'paved' | 'sand';
 
 export interface Course {
   /** stable id, used for settings and best-lap records */
@@ -100,6 +100,35 @@ export const COURSES: Course[] = [
     start: { x: -40.4, z: -3.5, yaw: 0.725 },
     // to the left of the pad, clear of the line in from the last gate
     pilot: { x: -42.9, y: 1.7, z: 2.7 },
+  },
+  {
+    id: 'canyon',
+    name: '赤岩渓谷',
+    description:
+      '標高 1,300 m の赤い岩の谷で、中央の岩山を一周する 12 ゲートのコース。広い涸れ川で岩柱をスラロームして天然アーチをくぐり、北の崖の棚の上のゲートを抜けたら、幅 10 m の S 字のスロットキャニオンへ急降下。出口に挟まった岩の下をくぐって、開けた谷を一気に戻ります。空気が薄く（海面の 88%）、推力が落ちます。',
+    elevation: 1300,
+    scenery: 'canyon',
+    surface: 'sand',
+    // a southerly breeze blowing up the canyon from the open valley
+    wind: { speed: 5, from: 190, shear: 0.18, turbulence: 0.15 },
+    gates: [
+      { x: -60, z: 18, bottom: 0.3 }, // into the wash
+      { x: -48, z: 2, bottom: 0.5 }, // hoodoo slalom
+      { x: -66, z: -18, bottom: 0.5 },
+      { x: -57, z: -42, bottom: 1 }, // under the natural arch
+      { x: -52, z: -85, bottom: 4 }, // round the north end of the wash
+      { x: -4, z: -90, bottom: 8.5, base: 8 }, // on the ledge
+      { x: 14, z: -86, bottom: 6.5 }, // off the ledge, turning for the slot
+      { x: 25, z: -60, bottom: 2 }, // diving into the slot
+      { x: 29, z: -40, bottom: 1 }, // the S-bend
+      { x: 25, z: -14, bottom: 0.3 }, // under the chockstone
+      { x: 12, z: 30, bottom: 0.5 }, // out into the valley
+      { x: -30, z: 45, bottom: 0.3 }, // the fast straight
+    ],
+    // on the racing line 22 m before gate 1, facing it
+    start: { x: -51.5, z: 38.3, yaw: 0.397 },
+    // behind and to the right of the pad, clear of the line in from the last gate
+    pilot: { x: -46.8, y: 1.7, z: 41.8 },
   },
 ];
 

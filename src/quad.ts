@@ -173,7 +173,7 @@ export interface QuadConfig {
   /** take-off site elevation (m) */
   elevation: number;
   /** what covers the ground: grass catches arms and props, pavement does not */
-  groundCover: 'grass' | 'paved';
+  groundCover: 'grass' | 'paved' | 'sand';
 }
 
 interface Motor {
