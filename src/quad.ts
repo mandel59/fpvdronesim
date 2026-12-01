@@ -19,6 +19,9 @@ const MOTOR_FULL_AMPS = 25;
  * thrust against it, so the same weight on the same props costs the same power whatever the motors
  * could do: a lower-TWR (smaller-motor) quad hovers on the same current and simply tops out lower. */
 const REF_MOTOR_THRUST = (7 * 0.65 * 9.81) / 4;
+/** Axial airspeed at which a prop stops producing thrust, per unit of rpm (rpmAt = 1 is the
+ * reference motor at full throttle on a nominal pack): pitch speed ~ prop pitch x rpm (m/s). */
+const PITCH_SPEED = 68;
 
 /**
  * Level-flight speed at which this quad's drag needs exactly `tilt` (rad) of forward lean:
@@ -315,20 +318,33 @@ export class Quad {
     const vAxial = this.vel.dot(_bodyUp);
     let u = invThrustCurve(Math.max(0, perMotor));
     for (let it = 0; it < 3; it++) {
-      const inflow = Math.min(1.15, Math.max(0.25, 1 - vAxial / (60 * u + 10)));
+      const inflow = this.inflowFactor(vAxial, this.rpmAt(u), 0.25);
       u = invThrustCurve(Math.max(0, perMotor / inflow));
     }
     return Math.max(0, Math.min(1, (u - this.idle) / ((1 - this.idle) * this.motorRangeScale)));
   }
 
   /**
-   * Speed of motor i relative to full throttle on a nominal-voltage pack. Static thrust goes with
-   * rpm², so rpm ~ sqrt(thrust curve); and rpm follows duty x battery voltage, so it drops as the
-   * pack sags or empties (the same voltage factor the thrust model uses, square-rooted).
+   * Prop speed at motor output u, relative to the reference motor (650 g / TWR 7 quad) at full
+   * throttle on a nominal pack. All quads here swing the same 5-inch props, so rpm follows the
+   * absolute static thrust (thrust ~ rpm²) — a weaker airframe spins its props slower at full
+   * throttle and the same weight hovers at the same rpm. Duty x battery voltage sets the rpm, so it
+   * also sags with the pack. (Air density changes the thrust at a given rpm, not the rpm.)
    */
-  motorRpm(i: number): number {
+  rpmAt(u: number): number {
     const v = this.batteryEnabled ? this.battery.voltage / V_NOMINAL : 1;
-    return Math.sqrt(thrustCurve(this.motor[i])) * v;
+    return Math.sqrt((thrustCurve(u) * this.maxMotorThrust) / REF_MOTOR_THRUST) * v;
+  }
+
+  /** Speed of motor i (see rpmAt): drives the motor sound pitch. */
+  motorRpm(i: number): number {
+    return this.rpmAt(this.motor[i]);
+  }
+
+  /** Thrust factor from air flowing through the prop disc along its axis (climbing / fast flight
+   * lowers it, descending raises it a little), for a prop at the given rpm. */
+  private inflowFactor(vAxial: number, rpm: number, lo: number): number {
+    return clamp(1 - vAxial / (PITCH_SPEED * rpm + 2), lo, 1.15);
   }
 
   /** Motor range factor applied by the FC's sag compensation (1 = none). */
@@ -456,12 +472,14 @@ export class Quad {
     // hover current depends on the weight, not on how much spare power the airframe has; and the
     // current falls with the voltage instead of staying at 100 A on an empty pack.
     const vBatt = this.batteryEnabled ? Math.max(1, this.battery.voltage) : V_NOMINAL;
+    // thinner air needs more power for the same thrust (induced power ~ T^1.5 / sqrt(density))
+    const densityPower = 1 / Math.sqrt(this.airDensity);
     let current = 0.5;
     for (let i = 0; i < 4; i++) {
       const m = this.motors[i];
       this.motor[i] += (cmd[i] - this.motor[i]) * kLag;
       const u = this.motor[i];
-      const inflow = clamp(1 - _vb.y / (60 * u + 10), 0, 1.15);
+      const inflow = this.inflowFactor(_vb.y, this.rpmAt(u), 0);
       // props spinning backwards push the other way, and much less efficiently
       const t = turtle ? -TURTLE_EFFICIENCY * thrustCurve(u) * tMax : thrustCurve(u) * tMax * inflow;
       this.thrust[i] = t;
@@ -469,7 +487,7 @@ export class Quad {
       _tau.x += -m.z * t;
       _tau.z += m.x * t;
       _tau.y += m.s * this.yawCoef * t;
-      current += MOTOR_FULL_AMPS * Math.pow((thrustCurve(u) * tMax) / REF_MOTOR_THRUST, 1.3) * (V_NOMINAL / vBatt);
+      current += MOTOR_FULL_AMPS * Math.pow((thrustCurve(u) * tMax) / REF_MOTOR_THRUST, 1.3) * (V_NOMINAL / vBatt) * densityPower;
     }
     if (this.batteryEnabled) this.battery.update(dt, current);
 

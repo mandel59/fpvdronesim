@@ -46,6 +46,53 @@ describe('motor speed (sound pitch)', () => {
   });
 });
 
+describe('same props, different motors (absolute thrust, not fraction of max)', () => {
+  const hover = (twr: number, elevation = 0) => {
+    let lo = 0, hi = 1;
+    for (let k = 0; k < 16; k++) {
+      const m = (lo + hi) / 2;
+      const q = new Quad({ turbulence: 0, battery: true, twr, elevation });
+      q.reset(new Vector3(0, 50, 0), 0);
+      q.armed = true;
+      for (let i = 0; i < 400; i++) q.step(0.001, m, new Vector3(), null);
+      if (q.vel.y > 0) hi = m;
+      else lo = m;
+    }
+    const q = new Quad({ turbulence: 0, battery: true, twr, elevation });
+    q.reset(new Vector3(0, 50, 0), 0);
+    q.armed = true;
+    for (let i = 0; i < 400; i++) q.step(0.001, lo, new Vector3(), null);
+    return q;
+  };
+
+  it('the same weight hovers at the same prop rpm (and sound pitch)', () => {
+    expect(hover(4).motorRpm(0)).toBeCloseTo(hover(7).motorRpm(0), 1);
+  });
+
+  it('a weaker airframe spins its props slower at full throttle, so its thrust fades sooner in a climb', () => {
+    const full = (twr: number) => {
+      const q = new Quad({ battery: false, twr });
+      q.motor.fill(1);
+      return q;
+    };
+    expect(full(4).rpmAt(1)).toBeLessThan(full(7).rpmAt(1) * 0.8);
+    const climb = (twr: number) => {
+      const q = new Quad({ turbulence: 0, battery: false, twr });
+      q.reset(new Vector3(0, 50, 0), 0);
+      q.armed = true;
+      for (let i = 0; i < 8000; i++) q.step(0.001, 1, new Vector3(), null);
+      return q.vel.y;
+    };
+    expect(climb(4)).toBeLessThan(climb(7));
+  });
+
+  it('thin air costs more power to hover', () => {
+    const sea = hover(7).battery.current, high = hover(7, 3000).battery.current;
+    expect(high / sea).toBeGreaterThan(1.1);
+    expect(high / sea).toBeLessThan(1.25);
+  });
+});
+
 describe('energy limits', () => {
   it('a full-throttle climb runs the pack flat in about a minute and then comes down', () => {
     const q = new Quad({ turbulence: 0, battery: true });
