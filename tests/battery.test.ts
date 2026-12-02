@@ -108,7 +108,7 @@ describe('energy limits', () => {
     }
     expect(tMax).toBeGreaterThan(45);
     expect(tMax).toBeLessThan(100);
-    expect(maxAlt).toBeLessThan(2000);
+    expect(maxAlt).toBeLessThan(2500); // (~28 m/s up: the props unload, so it draws ~88 A, not the 106 A of a static full throttle)
     expect(q.vel.y).toBeLessThan(-3); // out of power, descending
     expect(q.battery.usedAh).toBeLessThan(q.battery.capacityAh * 1.2); // no more than the pack holds
     expect(lateCurrent).toBeLessThan(firstCurrent); // current falls with the voltage

@@ -5,7 +5,7 @@ import { demoCruiseSpeed } from '../src/demo';
 import { PRESETS } from '../src/presets';
 import { CollisionWorld } from '../src/collision';
 import { Quad } from '../src/quad';
-import { RaceTracker } from '../src/race';
+import { RaceTracker, type Gate } from '../src/race';
 import { COURSES } from '../src/courses';
 import { addGateColliders, buildGates, courseStart } from '../src/track';
 import { addSceneryColliders, indoorZones, sceneryItems } from '../src/scenery';
@@ -25,6 +25,29 @@ function courseWind(course: Course, seed = 1): WindModel {
 
 const DT = 0.001;
 
+/**
+ * A race tracker that also counts gates missed on the first approach: flying through the next gate's
+ * plane close to it without the race taking it (over, under or beside the opening). A lap completed by
+ * coming round again for the gate would hide those (#008).
+ */
+function watchGates(gates: Gate[]) {
+  const race = new RaceTracker(gates);
+  const ahead = (g: Gate, p: Vector3) => (p.x - g.center.x) * g.sin + (p.z - g.center.z) * g.cos;
+  let misses = 0;
+  return {
+    race,
+    get misses() {
+      return misses;
+    },
+    update(prev: Vector3, cur: Vector3, t: number) {
+      const g = gates[race.next];
+      const ev = race.update(prev, cur, t);
+      if (!ev && ahead(g, prev) > 0 && ahead(g, cur) <= 0 && prev.distanceTo(g.center) < 8) misses++;
+      return ev;
+    },
+  };
+}
+
 function flyDemo(seconds: number, battery = false, vbatSagComp = 0, course = COURSES[0], seed = 1) {
   const gates = buildGates(course);
   const START = courseStart(course);
@@ -36,7 +59,8 @@ function flyDemo(seconds: number, battery = false, vbatSagComp = 0, course = COU
   quad.random = seededRng(seed + 1);
   quad.reset(START.pos, START.yaw);
   quad.armed = true;
-  const race = new RaceTracker(gates);
+  const tracker = watchGates(gates);
+  const race = tracker.race;
   const ap = new Autopilot();
   ap.reset(START.pos); // like the demo: entry curve from the pad
   const sp = new Vector3();
@@ -52,11 +76,11 @@ function flyDemo(seconds: number, battery = false, vbatSagComp = 0, course = COU
     t += DT;
     if (quad.lastImpact > 2) hardHits++;
     quad.lastImpact = 0;
-    const ev = race.update(prev, quad.pos, t);
+    const ev = tracker.update(prev, quad.pos, t);
     if (ev) gatesPassed++;
     if (quad.crashed) break;
   }
-  return { race, quad, gatesPassed, hardHits };
+  return { race, quad, gatesPassed, hardHits, misses: tracker.misses };
 }
 
 describe('autopilot demo', () => {
@@ -92,6 +116,7 @@ describe('autopilot demo', () => {
     console.log('laps', r.race.laps.map((l) => l.toFixed(2)), 'gates', r.gatesPassed, 'hard hits', r.hardHits);
     expect(r.quad.crashed).toBe(false);
     expect(r.hardHits).toBe(0);
+    expect(r.misses).toBe(0);
     expect(r.race.laps.length).toBeGreaterThanOrEqual(3);
     expect(r.gatesPassed).toBeGreaterThanOrEqual(30);
   });
@@ -101,6 +126,7 @@ describe('autopilot demo', () => {
     const r = flyDemo(65, false, 0, COURSES.find((c) => c.id === 'canyon'), seed);
     expect(r.quad.crashed).toBe(false);
     expect(r.hardHits).toBe(0);
+    expect(r.misses).toBe(0);
     expect(r.race.laps.length).toBeGreaterThanOrEqual(2);
   });
 
@@ -115,7 +141,8 @@ describe('autopilot demo', () => {
     quad.random = seededRng(2);
     quad.reset(start.pos, start.yaw);
     quad.armed = true;
-    const race = new RaceTracker(gates);
+    const tracker = watchGates(gates);
+    const race = tracker.race;
     const ap = new Autopilot();
     ap.reset(start.pos);
     const sp = new Vector3(), prev = new Vector3();
@@ -128,20 +155,24 @@ describe('autopilot demo', () => {
       t += DT;
       if (quad.lastImpact > 2) hits++;
       quad.lastImpact = 0;
-      race.update(prev, quad.pos, t);
+      tracker.update(prev, quad.pos, t);
     }
     expect(quad.crashed).toBe(false);
     expect(hits).toBe(0);
+    expect(tracker.misses).toBe(0);
     expect(race.laps.length).toBe(1);
   });
 
   // standard demo on a full pack (more thrust at idle than nominal): these gusts used to send it
-  // braking hard on the ledge, ballooning, then running wide into gate 7 or over it (#008)
+  // braking hard on the ledge, ballooning, then running wide into gate 7 or over it (#008; seed 110 went
+  // over it and came round for it a lap later, which a completed lap alone does not show)
   it.each([
     [2.4, 45],
     [1.5, 45],
     [1.5, 76],
     [2.4, 76],
+    [1.5, 110],
+    [2.4, 110],
   ])('flies the canyon on a full pack in the gusts that crashed it (%s m gates, wind seed %s)', (size, seed) => {
     const course = COURSES.find((c) => c.id === 'canyon')!;
     const v = PRESETS.find((p) => p.id === 'standard')!.values;
@@ -158,7 +189,8 @@ describe('autopilot demo', () => {
     const ap = new Autopilot({ maxSpeed: demoCruiseSpeed(quad, v.cameraTilt) });
     expect(ap.maxSpeed).toBe(22);
     ap.reset(start.pos);
-    const race = new RaceTracker(gates);
+    const tracker = watchGates(gates);
+    const race = tracker.race;
     const sp = new Vector3(), prev = new Vector3();
     let contacts = 0, passed = 0, t = 0;
     while (race.laps.length < 1 && t < 60 && !quad.crashed) {
@@ -169,10 +201,11 @@ describe('autopilot demo', () => {
       t += DT;
       if (quad.lastImpact > 0) contacts++;
       quad.lastImpact = 0;
-      if (race.update(prev, quad.pos, t)) passed++;
+      if (tracker.update(prev, quad.pos, t)) passed++;
     }
     expect(quad.crashed).toBe(false);
     expect(contacts).toBe(0);
+    expect(tracker.misses).toBe(0); // through every gate on the first approach
     expect(race.laps.length).toBe(1);
     expect(passed).toBe(gates.length + 1); // every gate in order, and through the first again
   });
@@ -206,7 +239,8 @@ describe('autopilot demo', () => {
     // a low beginner camera means a slow demo, the standard camera a faster one
     if (preset.id === 'beginner') expect(cruise).toBeLessThan(17);
     else expect(cruise).toBeGreaterThan(17);
-    const race = new RaceTracker(gates);
+    const tracker = watchGates(gates);
+    const race = tracker.race;
     const ap = new Autopilot({ maxSpeed: cruise });
     ap.reset(start.pos);
     const sp = new Vector3(), prev = new Vector3();
@@ -219,10 +253,11 @@ describe('autopilot demo', () => {
       t += DT;
       if (quad.lastImpact > 2) hits++;
       quad.lastImpact = 0;
-      race.update(prev, quad.pos, t);
+      tracker.update(prev, quad.pos, t);
     }
     expect(quad.crashed).toBe(false);
     expect(hits).toBe(0);
+    expect(tracker.misses).toBe(0);
     expect(race.laps.length).toBe(1);
   });
-});
+});

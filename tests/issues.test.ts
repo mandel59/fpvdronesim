@@ -1,6 +1,6 @@
 import { Quaternion, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { descentThrust, G, Quad, speedForTilt } from '../src/quad';
+import { climbThrust, descentThrust, G, Quad, speedForTilt, torqueFactor } from '../src/quad';
 import { demoCruiseSpeed } from '../src/demo';
 import { drydenScales, type WindModel } from '../src/wind';
 import { seededRng } from '../src/rng';
@@ -115,7 +115,7 @@ describe('thrust inversion uses the airspeed (#002)', () => {
     probe.motorTau = 1e-6;
     probe.vel.set(0, 25, 0);
     probe.step(0.001, 1, new Vector3(), null);
-    expect(probe.thrust.reduce((a, b) => a + b, 0)).toBe(0); // full output: no thrust at all here
+    expect(probe.thrust.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(0); // full output: no thrust here (the props windmill and drag)
     const dead = new Quad({ battery: true, turbulence: 0 });
     dead.battery.cells = 0;
     expect(dead.throttleForThrust(0)).toBe(0);
@@ -146,7 +146,9 @@ describe('rotor-local inflow (#005)', () => {
     expect(a.r).toBeLessThan(a.l); // +z roll lifts the right side
     expect(b.r).toBeGreaterThan(b.l);
     expect(a.l - a.r).toBeCloseTo(b.r - b.l, 9);
-    expect((a.l - a.r) / ((a.l + a.r) / 2)).toBeGreaterThan(0.05); // ~10% at 20 rad/s
+    // ~2% at 20 rad/s: a prop's thrust hardly changes with a little axial inflow either way (measured,
+    // Bogaerts 2023: within ~3% out to v / omega R = 0.06)
+    expect((a.l - a.r) / ((a.l + a.r) / 2)).toBeGreaterThan(0.01);
   });
 });
 
@@ -333,5 +335,98 @@ describe('demo cruise speed (#004)', () => {
   it('caps the demo at 22 m/s', () => {
     const q = new Quad();
     expect(demoCruiseSpeed(q, 25)).toBe(22); // 35° lean -> 22.05 m/s, capped
+  });
+});
+
+describe('thrust and torque as a pair in axial flow (#007)', () => {
+  /** a quad held level and still in an axial airflow (vAxial > 0: climbing), after 1 s at the throttle */
+  const held = (throttle: number, vAxial: number, mass = 0.65, twr = 7) => {
+    const q = new Quad({ mass, twr, battery: true, turbulence: 0 });
+    q.reset(new Vector3(0, 0, 0), 0);
+    q.armed = true;
+    for (let i = 0; i < 1000; i++) {
+      q.pos.set(0, 0, 0);
+      q.q.identity();
+      q.w.set(0, 0, 0);
+      q.vel.set(0, vAxial, 0);
+      q.step(0.001, throttle, new Vector3(), null);
+    }
+    const useful = q.thrust.reduce((a, t) => a + t * vAxial, 0);
+    let shaft = 0;
+    for (let i = 0; i < 4; i++) shaft += q.torque[i] * q.propOmega(i);
+    return { q, useful, shaft, pack: q.battery.voltage * q.battery.current };
+  };
+
+  it('never puts more power into the air than the shafts deliver (T v <= sum Q omega)', () => {
+    for (const v of [0, 10, 15, 20, 24, 25, 27, 30]) {
+      const r = held(0.24, v);
+      expect(r.useful, `${v} m/s`).toBeLessThanOrEqual(r.shaft + 1e-9);
+      expect(r.shaft, `${v} m/s`).toBeLessThanOrEqual(r.pack);
+    }
+  });
+
+  it('peaks at a realistic prop efficiency (RMIT: 0.70 at 15,000 rpm, 20 m/s)', () => {
+    // the pair of curves alone, over the whole range including windmilling
+    const R = 0.0635, c = 0.0113, rpm = 0.586; // 15,000 rpm
+    let best = 0;
+    for (let lam = 0.005; lam < 1.2; lam += 0.005) {
+      const v = lam * 170 * rpm;
+      const ratio = (R / c) * lam * climbThrust(v, rpm);
+      expect(ratio, `lambda ${lam.toFixed(3)}`).toBeLessThanOrEqual(torqueFactor(v, rpm) + 1e-12);
+      if (torqueFactor(v, rpm) > 0) best = Math.max(best, ratio / torqueFactor(v, rpm));
+    }
+    expect(best).toBeGreaterThan(0.6);
+    expect(best).toBeLessThan(0.8);
+    const at20 = (R / c) * (20 / (170 * rpm)) * climbThrust(20, rpm) / torqueFactor(20, rpm);
+    expect(at20).toBeCloseTo(0.7, 1);
+  });
+});
+
+describe('motors that can drive the props (#010)', () => {
+  it('needs no more than the pack gives at full throttle, for every airframe the settings allow', () => {
+    for (const [mass, twr] of [[0.65, 7], [0.65, 14], [1.5, 14], [0.25, 2], [0.25, 14], [1.5, 2]]) {
+      const q = new Quad({ mass, twr, battery: true, turbulence: 0 });
+      q.reset(new Vector3(0, 0, 0), 0);
+      q.armed = true;
+      for (let i = 0; i < 1000; i++) {
+        q.pos.set(0, 0, 0);
+        q.q.identity();
+        q.w.set(0, 0, 0);
+        q.vel.set(0, 0, 0);
+        q.step(0.001, 1, new Vector3(), null);
+      }
+      const need = q.motorVoltageNeeded(0);
+      expect(Number.isFinite(need) && Number.isFinite(q.battery.current), `${mass} kg, ${twr}:1`).toBe(true);
+      expect(need, `${mass} kg, ${twr}:1`).toBeLessThan(q.battery.voltage * 0.9);
+    }
+  });
+
+  it('keeps that margin on a low pack, at full throttle and in a hover', () => {
+    for (const [mass, twr] of [[0.65, 7], [0.65, 14], [1.5, 14]]) {
+      for (const soc of [0.3, 0.1]) {
+        for (const full of [true, false]) {
+          const q = new Quad({ mass, twr, battery: true, turbulence: 0 });
+          q.reset(new Vector3(0, 0, 0), 0);
+          q.armed = true;
+          q.battery.usedAh = q.battery.capacityAh * (1 - soc);
+          for (let i = 0; i < 1000; i++) {
+            q.pos.set(0, 0, 0);
+            q.q.identity();
+            q.w.set(0, 0, 0);
+            q.vel.set(0, 0, 0);
+            q.step(0.001, full ? 1 : q.throttleForThrust(q.mass * G), new Vector3(), null);
+          }
+          const label = `${mass} kg, ${twr}:1, ${soc * 100}% left, ${full ? 'full throttle' : 'hover'}`;
+          expect(Number.isFinite(q.motorVoltageNeeded(0)), label).toBe(true);
+          expect(q.motorVoltageNeeded(0), label).toBeLessThan(q.battery.voltage * 0.9);
+        }
+      }
+    }
+  });
+
+  it('keeps the reference 2400 kV motor on the standard airframe', () => {
+    const q = new Quad({ mass: 0.65, twr: 7 });
+    expect((q.motorKv * 60) / (2 * Math.PI)).toBeCloseTo(2400, 6);
+    expect(q.motorResistance).toBeCloseTo(0.07, 9);
   });
 });

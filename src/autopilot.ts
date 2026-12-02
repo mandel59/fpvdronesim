@@ -53,12 +53,12 @@ const MIN_DIVE_TILT = (35 * Math.PI) / 180;
  * so earlier, before the drop); level or climbing, the lift even helps.
  */
 function descentDecel(decel: number, slope: number): number {
-  return decel * Math.max(0.4, Math.min(1, 1 + 3 * slope));
+  return decel * Math.max(0.3, Math.min(1, 1 + 4 * slope));
 }
 /** Time constant of the thrust direction at the autopilot's minimum thrust (s); none from half a g up. */
 const FLOOR_SMOOTHING = 0.12;
 /** How far ahead a coming descent already limits the planned braking (m). */
-const SLOPE_LOOKAHEAD = 12;
+const SLOPE_LOOKAHEAD = 20;
 /** Entry curve control points, as fractions of the start-to-join distance (see buildEntry). */
 const ENTRY_LEAVE = 0.3;
 const ENTRY_ALIGN = 0.4;

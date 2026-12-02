@@ -19,9 +19,6 @@ const V_NOMINAL = 15.2;
  * props spins them as fast and costs the same power whatever the motors could do: a lower-TWR quad
  * hovers on the same current and simply tops out lower. */
 const REF_MOTOR_THRUST = (7 * 0.65 * 9.81) / 4;
-/** Axial airspeed at which a prop stops producing thrust, per unit of rpm (rpmAt = 1 is the
- * reference motor at full throttle on a nominal pack): pitch speed ~ prop pitch x rpm (m/s). */
-const PITCH_SPEED = 68;
 /** Blade tip speed at rpmAt = 1 (m/s): a 5x4.5x3 prop makes 6.8 N at 20,000 rpm, so the reference
  * motor's 11.2 N full-throttle thrust is ~25,600 rpm, i.e. 2,680 rad/s on a 63.5 mm radius. */
 const TIP_SPEED = 170;
@@ -76,13 +73,29 @@ const TORQUE_CLIMB = [1, 0.98, 0.9, 0.78, 0.58, 0.38, 0];
  * mu 0.38 at 10,000 rpm, 5.8x at 0.75 at 5,000 rpm): the prop still takes power, it is not windmilling. */
 const TORQUE_DESCENT_MU = [0, 0.06, 0.13, 0.2, 0.38];
 const TORQUE_DESCENT = [1, 1.08, 0.98, 1.1, 2.8];
+/**
+ * Thrust relative to static at the same rpm, climbing (inflow from above), against v / (omega R)
+ * (Fig. A.1-A.2, 10,000-20,000 rpm, the same runs as TORQUE_CLIMB): hardly any loss at first, none
+ * left near 0.29, then the prop windmills and drags. Paired with the torque, the prop's efficiency
+ * T v / (Q omega) = (R / (Q/T)) λ fT / fQ peaks at ~0.69 near λ 0.2 (RMIT measured 0.70 for a 5x4.3
+ * at 15,000 rpm and 20 m/s), and windmilling it takes more power from the air than it gives the shaft.
+ */
+const THRUST_CLIMB_MU = [0, 0.06, 0.1, 0.15, 0.2, 0.25, 0.29];
+const THRUST_CLIMB = [1, 0.97, 0.88, 0.7, 0.48, 0.22, 0];
+const THRUST_CLIMB_SLOPE = -5.5;
+/** Windmilling: down to -3.5x the static thrust (5,000 rpm at 25 m/s: -1.2 N against 0.38 N) and -2x
+ * the static torque. */
+const THRUST_CLIMB_MIN = -3.5;
+const TORQUE_CLIMB_MIN = -2;
 /** Prop shaft speed at rpmAt = 1 (rad/s). */
 const OMEGA_REF = TIP_SPEED / 0.0635;
 /**
- * Motor and ESC behind the battery current: a 2207-size 2400 kV motor (speed constant in rad/s per V,
- * winding resistance, no-load current) and ESC efficiency. Input power = shaft power (torque x speed) +
- * no-load loss (I0 x back EMF) + copper loss (I² R). At full throttle on a nominal pack: 338 W on the
- * shaft at 2,680 rad/s, 33 A in the winding at 12.9 V (under the 15.2 V supply), ~118 A from the pack.
+ * Motor and ESC behind the battery current: the reference quad's motor is a 2207-size 2400 kV (speed
+ * constant in rad/s per V, winding resistance, no-load current), with an ESC efficiency. Input power =
+ * shaft power (torque x speed) + no-load loss (I0 x back EMF) + copper loss (I² R). At full throttle
+ * on a nominal pack: 338 W on the shaft at 2,680 rad/s, 33 A in the winding needing 12.9 V (85% of
+ * the 15.2 V supply), ~118 A from the pack. Other airframes get motors rated for their thrust: see
+ * motorKv.
  */
 const MOTOR_KV = (2400 * 2 * Math.PI) / 60;
 const MOTOR_R = 0.07;
@@ -111,7 +124,13 @@ export function descentThrust(mu: number): number {
 /** Prop torque relative to static at the same rpm, for axial airspeed vAxial (> 0: from above). */
 export function torqueFactor(vAxial: number, rpm: number): number {
   const mu = Math.abs(vAxial) / Math.max(TIP_SPEED * rpm, 1e-6);
-  return vAxial >= 0 ? Math.max(-0.5, lookup(TORQUE_CLIMB_MU, TORQUE_CLIMB, mu, -5)) : lookup(TORQUE_DESCENT_MU, TORQUE_DESCENT, mu, DESCENT_SLOPE);
+  return vAxial >= 0 ? Math.max(TORQUE_CLIMB_MIN, lookup(TORQUE_CLIMB_MU, TORQUE_CLIMB, mu, -5)) : lookup(TORQUE_DESCENT_MU, TORQUE_DESCENT, mu, DESCENT_SLOPE);
+}
+
+/** Prop thrust relative to static at the same rpm, climbing at vAxial (> 0: inflow from above). */
+export function climbThrust(vAxial: number, rpm: number): number {
+  const mu = vAxial / Math.max(TIP_SPEED * rpm, 1e-6);
+  return Math.max(THRUST_CLIMB_MIN, lookup(THRUST_CLIMB_MU, THRUST_CLIMB, mu, THRUST_CLIMB_SLOPE));
 }
 
 /** How much of the sinking-into-the-wake fluctuation a prop sees, sinking at vDown with vEdge across. */
@@ -468,7 +487,7 @@ export class Quad {
     const vAxial = _tmp.dot(_bodyUp);
     const vEdge = Math.sqrt(Math.max(0, _tmp.lengthSq() - vAxial * vAxial));
     // thrust fraction at output u (rises with u), solved by bisection; saturates past full output
-    const f = (u: number) => thrustCurve(u) * this.inflowFactor(vAxial, this.rpmAt(u), 0, vEdge);
+    const f = (u: number) => thrustCurve(u) * this.inflowFactor(vAxial, this.rpmAt(u), vEdge);
     let u = 1;
     if (f(1) > perMotor) {
       let lo = 0, hi = 1;
@@ -505,16 +524,17 @@ export class Quad {
   }
 
   /** Thrust factor from air flowing through the prop disc along its axis, for a prop at the given
-   * rpm: climbing / fast flight lowers it; descending into its own wake see descentThrust (its vortex
+   * rpm: climbing / fast flight lowers it (climbThrust; past ~0.29 the prop windmills and drags);
+   * descending into its own wake see descentThrust (its vortex
    * ring loss fades with the airspeed across the disc, vEdge: VORTEX_RING_EDGE). */
-  private inflowFactor(vAxial: number, rpm: number, lo: number, vEdge = 0): number {
+  private inflowFactor(vAxial: number, rpm: number, vEdge = 0): number {
     if (vAxial < 0) {
       const f = descentThrust(-vAxial / Math.max(TIP_SPEED * rpm, 1e-6));
       if (f >= 1) return f;
       const ring = clamp(1 - vEdge / Math.max(VORTEX_RING_EDGE * INDUCED_VEL * rpm, 1e-6), 0, 1);
       return 1 - ring * (1 - f);
     }
-    return clamp(1 - vAxial / (PITCH_SPEED * rpm + 2), lo, 1);
+    return climbThrust(vAxial, rpm);
   }
 
   /** Motor range factor applied by the FC's sag compensation (1 = none). */
@@ -526,6 +546,36 @@ export class Quad {
   /** Max thrust of one motor at nominal voltage (N). */
   get maxMotorThrust(): number {
     return (this.twr * this.mass * G) / 4;
+  }
+
+  /**
+   * The thrust-to-weight setting picks motors rated for it, not a harder push on the same ones: the
+   * same props reach the set full thrust at sqrt(thrust ratio) x the reference speed, so each airframe
+   * gets a motor wound for that speed, sized so that full throttle on a nominal pack needs the same
+   * share of the supply voltage (85%) and loses the same shares in copper and no-load losses as the
+   * reference 2400 kV motor: speed constant ~ full-throttle speed, resistance ~ (thrust ratio)^-1.5,
+   * no-load current ~ (thrust ratio)^1.5. (A fixed 2400 kV motor cannot spin a 14:1 quad's props
+   * that fast: its back EMF alone would exceed the pack.) Speed constant in rad/s per V.
+   */
+  get motorKv(): number {
+    return MOTOR_KV * Math.sqrt(this.maxMotorThrust / REF_MOTOR_THRUST);
+  }
+
+  /** Winding resistance of this airframe's motors (ohm): see motorKv. */
+  get motorResistance(): number {
+    return MOTOR_R * Math.pow(this.maxMotorThrust / REF_MOTOR_THRUST, -1.5);
+  }
+
+  /** No-load current of this airframe's motors (A): see motorKv. */
+  get motorNoLoadCurrent(): number {
+    return MOTOR_I0 * Math.pow(this.maxMotorThrust / REF_MOTOR_THRUST, 1.5);
+  }
+
+  /** Voltage motor i needs at its terminals for its present speed and prop torque (V): back EMF plus
+   * the resistive drop of the winding current. */
+  motorVoltageNeeded(i: number): number {
+    const kv = this.motorKv;
+    return this.propOmega(i) / kv + this.motorResistance * (Math.max(0, this.torque[i]) * kv + this.motorNoLoadCurrent);
   }
 
   /** Max thrust factor from battery voltage (thrust ~ V^2 at full throttle) and air density. */
@@ -652,21 +702,22 @@ export class Quad {
       _vAxial[i] = _vb.y + this.w.z * m.x - this.w.x * m.z;
       _torqueF[i] = turtle ? 1 : torqueFactor(_vAxial[i], this.rpmAt(this.motor[i]));
     }
-    // electrical load: each motor's input power for its prop torque and speed (see MOTOR_KV; torque
+    // electrical load: each motor's input power for its prop torque and speed (see motorKv; torque
     // constant = 1 / speed constant; air driving a prop is not fed back), current = power / voltage. Torque and thrust go as voltage² and speed as voltage at a given
     // output, so the current falls with the voltage (no 100 A on an empty pack): solved together with
     // the sag. Rpm follows the absolute thrust, so hover current depends on the weight, not on how much
     // spare power the airframe has; thinner air needs more rpm, hence power, for the same thrust.
     if (this.batteryEnabled) {
       const tNominal = this.maxMotorThrust * this.airDensity;
+      const kv = this.motorKv, res = this.motorResistance, i0 = this.motorNoLoadCurrent;
       let a = 0, b = 0, c = 0; // current = (a s² + b + c s³) / V_NOMINAL with s = v / V_NOMINAL
       for (let i = 0; i < 4; i++) {
         const tc = thrustCurve(this.motor[i]);
         const q0 = Math.max(0, this.yawCoef * tc * tNominal * _torqueF[i]);
         const w0 = Math.sqrt((tc * this.maxMotorThrust) / REF_MOTOR_THRUST) * OMEGA_REF;
         a += q0 * w0;
-        b += (MOTOR_I0 * w0) / MOTOR_KV;
-        c += (q0 * MOTOR_KV) ** 2 * MOTOR_R;
+        b += (i0 * w0) / kv;
+        c += (q0 * kv) ** 2 * res;
       }
       const k = 1 / (ESC_EFFICIENCY * V_NOMINAL);
       this.battery.solve(dt, (v) => {
@@ -683,7 +734,7 @@ export class Quad {
       const u = this.motor[i];
       const vAxial = _vAxial[i];
       const rpm = this.rpmAt(u);
-      const inflow = this.inflowFactor(vAxial, rpm, 0, vEdge);
+      const inflow = this.inflowFactor(vAxial, rpm, vEdge);
       const tStatic = thrustCurve(u) * tNow;
       // props spinning backwards push the other way, and much less efficiently
       let t = turtle ? -TURTLE_EFFICIENCY * tStatic : tStatic * inflow;
