@@ -24,6 +24,47 @@ const REF_MOTOR_THRUST = (7 * 0.65 * 9.81) / 4;
 /** Axial airspeed at which a prop stops producing thrust, per unit of rpm (rpmAt = 1 is the
  * reference motor at full throttle on a nominal pack): pitch speed ~ prop pitch x rpm (m/s). */
 const PITCH_SPEED = 68;
+/** Blade tip speed at rpmAt = 1 (m/s): a 5x4.5x3 prop makes 6.8 N at 20,000 rpm, so the reference
+ * motor's 11.2 N full-throttle thrust is ~25,600 rpm, i.e. 2,680 rad/s on a 63.5 mm radius. */
+const TIP_SPEED = 170;
+/** Measured descent thrust of a 5x4.5x3 prop at fixed rpm against the descent advance ratio
+ * mu = v / (omega R) (Bogaerts 2023, TU Delft MSc thesis, Fig. A.4-A.6, 8,000-14,000 rpm): nearly
+ * the static thrust at first, a dip of 10-15% in the vortex ring state around mu 0.12-0.14, then a
+ * steep rise through the turbulent wake into the windmill brake state. */
+const DESCENT_MU = [0, 0.05, 0.125, 0.16, 0.2];
+const DESCENT_THRUST = [1, 1.02, 0.87, 1, 1.38];
+/** Rise per unit mu beyond the last point (8.6: the same at 8,000, 10,000 and 12,000 rpm). */
+const DESCENT_SLOPE = 8.6;
+/** Thrust fluctuation (standard deviation / static thrust at the same rpm) of a rotor on a quad sinking
+ * into its own wake, against mu (Bogaerts 2023, Fig. 11.11: a 5-inch quad in a roll / pitch gimbal at
+ * 10-25 m/s descent and 3,000-17,000 rpm, fluctuations up to 80 Hz). Largest in the vortex ring state
+ * (σ 0.13 N at hover rpm and 10 m/s, 0.4-0.7 N at 14,000 rpm), small again in the windmill state.
+ * Below mu 0.1 it was not measured (the gimbal hit its stops); taken to grow from zero. */
+const WAKE_MU = [0, 0.11, 0.15, 0.175, 0.2];
+const WAKE_SIGMA = [0, 0.12, 0.075, 0.05, 0.04];
+/** Correlation time of that fluctuation (s): gives the measured spectrum level below 20 Hz. */
+const WAKE_TAU = 0.008;
+/** "Turbulence" setting at which the dirty-air disturbances match the measurements above. */
+const TURBULENCE_MEASURED = 0.5;
+
+function wakeSigma(mu: number): number {
+  const n = WAKE_MU.length;
+  if (mu >= WAKE_MU[n - 1]) return WAKE_SIGMA[n - 1];
+  let i = 1;
+  while (mu > WAKE_MU[i]) i++;
+  const f = (mu - WAKE_MU[i - 1]) / (WAKE_MU[i] - WAKE_MU[i - 1]);
+  return WAKE_SIGMA[i - 1] + (WAKE_SIGMA[i] - WAKE_SIGMA[i - 1]) * Math.max(0, f);
+}
+
+/** Thrust relative to static at the same rpm for a prop descending at advance ratio mu (see above). */
+export function descentThrust(mu: number): number {
+  const n = DESCENT_MU.length;
+  if (mu >= DESCENT_MU[n - 1]) return DESCENT_THRUST[n - 1] + DESCENT_SLOPE * (mu - DESCENT_MU[n - 1]);
+  let i = 1;
+  while (mu > DESCENT_MU[i]) i++;
+  const f = (mu - DESCENT_MU[i - 1]) / (DESCENT_MU[i] - DESCENT_MU[i - 1]);
+  return DESCENT_THRUST[i - 1] + (DESCENT_THRUST[i] - DESCENT_THRUST[i - 1]) * Math.max(0, f);
+}
 
 /**
  * Level-flight speed (constant height and speed) of this quad leaning `tilt` (rad) forward, in still
@@ -310,6 +351,8 @@ export class Quad {
   private spFilt = new Vector3();
   private spPrev = new Vector3();
   private noise = new Vector3();
+  /** per-rotor wake fluctuation, unit variance (see WAKE_SIGMA) */
+  private wakeNoise = [0, 0, 0, 0];
 
   constructor(cfg?: Partial<QuadConfig>) {
     this.layout();
@@ -396,10 +439,11 @@ export class Quad {
     return this.rpmAt(this.motor[i]);
   }
 
-  /** Thrust factor from air flowing through the prop disc along its axis (climbing / fast flight
-   * lowers it, descending raises it a little), for a prop at the given rpm. */
+  /** Thrust factor from air flowing through the prop disc along its axis, for a prop at the given
+   * rpm: climbing / fast flight lowers it; descending into its own wake see descentThrust. */
   private inflowFactor(vAxial: number, rpm: number, lo: number): number {
-    return clamp(1 - vAxial / (PITCH_SPEED * rpm + 2), lo, 1.15);
+    if (vAxial < 0) return descentThrust(-vAxial / Math.max(TIP_SPEED * rpm, 1e-6));
+    return clamp(1 - vAxial / (PITCH_SPEED * rpm + 2), lo, 1);
   }
 
   /** Motor range factor applied by the FC's sag compensation (1 = none). */
@@ -545,15 +589,27 @@ export class Quad {
     }
     // thrust at this step's voltage
     const tNow = this.maxMotorThrust * this.thrustScale;
+    const wakeA = Math.exp(-dt / WAKE_TAU);
+    const wakeB = Math.sqrt(1 - wakeA * wakeA);
     for (let i = 0; i < 4; i++) {
       const m = this.motors[i];
       const u = this.motor[i];
       // axial airspeed at this rotor: the body's, plus (w x r).y from rolling / pitching -- the rotor
       // moving up meets more inflow and loses thrust, the one moving down gains: prop damping
       const vAxial = _vb.y + this.w.z * m.x - this.w.x * m.z;
-      const inflow = this.inflowFactor(vAxial, this.rpmAt(u), 0);
+      const rpm = this.rpmAt(u);
+      const inflow = this.inflowFactor(vAxial, rpm, 0);
+      const tStatic = thrustCurve(u) * tNow;
       // props spinning backwards push the other way, and much less efficiently
-      const t = turtle ? -TURTLE_EFFICIENCY * thrustCurve(u) * tNow : thrustCurve(u) * tNow * inflow;
+      let t = turtle ? -TURTLE_EFFICIENCY * tStatic : tStatic * inflow;
+      // sinking into its own wake, each prop's thrust fluctuates on its own (propwash)
+      if (this.turbulence > 0) {
+        this.wakeNoise[i] = wakeA * this.wakeNoise[i] + wakeB * gauss(this.random);
+        if (vAxial < 0 && !turtle) {
+          const mu = -vAxial / Math.max(TIP_SPEED * rpm, 1e-6);
+          t += tStatic * wakeSigma(mu) * (this.turbulence / TURBULENCE_MEASURED) * this.wakeNoise[i];
+        }
+      }
       this.thrust[i] = t;
       _fb.y += t;
       _tau.x += -m.z * t;
@@ -578,9 +634,14 @@ export class Quad {
       this.noise.x += (gauss(this.random) - this.noise.x) * k;
       this.noise.y += (gauss(this.random) - this.noise.y) * k;
       this.noise.z += (gauss(this.random) - this.noise.z) * k;
-      // dirty air (prop wash, the frame's own wake) plus the gusts' uneven push across the props
+      // dirty air (prop wash, the frame's own wake) plus the gusts' uneven push across the props. Sinking
+      // along the thrust axis is left to the per-prop wake fluctuation above: counted here as well, it
+      // came out 2-3x the measured disturbance in fast descents, where the props are past the vortex ring.
       const gustTorque = this.wind?.active ? GUST_TORQUE * this.wind.sigma : 0;
-      const amp = (this.turbulence * (60 + 6 * this.vel.length()) + gustTorque) * (active ? 1 : 0.2);
+      _bodyUp.set(0, 1, 0).applyQuaternion(this.q);
+      const sink = Math.min(0, this.vel.dot(_bodyUp));
+      const speed = Math.sqrt(Math.max(0, this.vel.lengthSq() - sink * sink));
+      const amp = (this.turbulence * (60 + 6 * speed) + gustTorque) * (active ? 1 : 0.2);
       _tau.x += I.x * this.noise.x * amp;
       _tau.y += I.y * this.noise.y * amp * 0.5;
       _tau.z += I.z * this.noise.z * amp;

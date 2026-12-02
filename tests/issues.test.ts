@@ -1,8 +1,9 @@
 import { Quaternion, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { G, Quad, speedForTilt } from '../src/quad';
+import { descentThrust, G, Quad, speedForTilt } from '../src/quad';
 import { demoCruiseSpeed } from '../src/demo';
 import { drydenScales, type WindModel } from '../src/wind';
+import { seededRng } from '../src/rng';
 
 const finite = (q: Quad) =>
   [q.battery.voltage, q.battery.current, ...q.motor, ...q.thrust, q.pos.x, q.pos.y, q.pos.z, q.vel.x, q.vel.y, q.vel.z, q.w.x, q.w.y, q.w.z, q.q.x, q.q.y, q.q.z, q.q.w].every(
@@ -146,6 +147,79 @@ describe('rotor-local inflow (#005)', () => {
     expect(b.r).toBeGreaterThan(b.l);
     expect(a.l - a.r).toBeCloseTo(b.r - b.l, 9);
     expect((a.l - a.r) / ((a.l + a.r) / 2)).toBeGreaterThan(0.05); // ~10% at 20 rad/s
+  });
+});
+
+describe('descending into the own wake (#006)', () => {
+  /** total thrust with the motors held at one output, sinking at `vDown` */
+  const thrustSinking = (u: number, vDown: number) => {
+    const q = new Quad({ battery: false, turbulence: 0 });
+    q.reset(new Vector3(0, 50, 0), 0);
+    q.motorTau = 1e9;
+    q.motor.fill(u);
+    q.vel.set(0, -vDown, 0);
+    q.step(0.001, 0, new Vector3(), null);
+    return q.thrust.reduce((a, b) => a + b, 0);
+  };
+
+  it('follows the measured 5x4.5x3 thrust against the descent advance ratio', () => {
+    // Bogaerts 2023, Fig. A.4-A.5 (thrust ratio to static at the same rpm)
+    expect(descentThrust(0)).toBe(1);
+    expect(descentThrust(0.06)).toBeCloseTo(1.0, 1); // 10,000 rpm, 4 m/s: 1.03
+    expect(descentThrust(0.125)).toBeCloseTo(0.87, 2); // 12,000 rpm, 10 m/s: 0.86
+    expect(descentThrust(0.14)).toBeLessThan(0.95); // 14,000 rpm, 13 m/s: 0.90
+    expect(descentThrust(0.24)).toBeCloseTo(1.73, 1); // 10,000 rpm, 16 m/s: 1.76
+    expect(descentThrust(0.376)).toBeCloseTo(2.9, 1); // 10,000 rpm, 25 m/s: 2.9
+    expect(descentThrust(0.47)).toBeCloseTo(3.7, 1); // 8,000 rpm, 25 m/s: 3.7
+  });
+
+  it('loses thrust in the vortex ring state at hover output, and brakes like a windmill when diving at idle', () => {
+    const q = new Quad({ battery: false, turbulence: 0 });
+    const hover = q.throttleForThrust(q.mass * G); // (level, still air)
+    const u = q.idle + hover * (1 - q.idle);
+    const still = thrustSinking(u, 0);
+    expect(still / (q.mass * G)).toBeCloseTo(1, 2);
+    // hovering output, sinking at 8 m/s: mu ~0.12 -> ~13% less thrust than hovering (was +15%)
+    expect(thrustSinking(u, 8) / still).toBeLessThan(0.9);
+    // idle props in a fast vertical dive push back hard (windmill brake state)
+    const idleStill = thrustSinking(q.idle, 0);
+    expect(thrustSinking(q.idle, 20) / idleStill).toBeGreaterThan(5);
+  });
+});
+
+describe('propwash when sinking into the own wake (#006)', () => {
+  /** standard deviation of one prop's thrust, motors held at hover output, flying at `vel` (body level) */
+  const thrustSigma = (vel: Vector3, turbulence = 0.5, rpmScale = 1) => {
+    const q = new Quad({ battery: false, turbulence });
+    q.random = seededRng(7);
+    q.reset(new Vector3(0, 100, 0), 0);
+    q.motorTau = 1e9;
+    const u = q.idle + q.throttleForThrust(q.mass * G * rpmScale) * (1 - q.idle);
+    let s = 0, s2 = 0;
+    const n = 4000;
+    for (let i = 0; i < n; i++) {
+      q.motor.fill(u);
+      q.vel.copy(vel);
+      q.q.identity();
+      q.w.set(0, 0, 0);
+      q.step(0.001, 0, new Vector3(), null);
+      s += q.thrust[0];
+      s2 += q.thrust[0] ** 2;
+    }
+    return Math.sqrt(Math.max(0, s2 / n - (s / n) ** 2));
+  };
+
+  it('matches the measured fluctuation at hover rpm, sinking 10 m/s (σ ~0.13 N)', () => {
+    const s = thrustSigma(new Vector3(0, -10, 0));
+    expect(s).toBeGreaterThan(0.08);
+    expect(s).toBeLessThan(0.18);
+  });
+
+  it('grows with rpm at the same descent (the pull-out), and is absent level or climbing', () => {
+    expect(thrustSigma(new Vector3(0, -10, 0), 0.5, 2)).toBeGreaterThan(2 * thrustSigma(new Vector3(0, -10, 0)));
+    expect(thrustSigma(new Vector3(0, 0, -10))).toBeLessThan(0.01); // (the held motors drift a hair within each step)
+    expect(thrustSigma(new Vector3(0, 5, 0))).toBeLessThan(0.01);
+    expect(thrustSigma(new Vector3(0, -10, 0), 0)).toBeLessThan(0.01);
   });
 });
 
