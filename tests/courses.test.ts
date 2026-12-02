@@ -69,9 +69,30 @@ describe('courses', () => {
   });
 
   it('keeps a best lap per gate size (the original size under the plain course id)', () => {
-    expect(recordKey('meadow', 1.8)).toBe('meadow');
-    expect(recordKey('meadow', 2.4)).toBe('meadow@2.4');
-    expect(recordKey('factory', 1.5)).not.toBe(recordKey('factory', 3));
+    expect(recordKey(courseById('meadow'), 1.8)).toBe('meadow');
+    expect(recordKey(courseById('meadow'), 2.4)).toBe('meadow@2.4');
+    expect(recordKey(courseById('factory'), 1.5)).not.toBe(recordKey(courseById('factory'), 3));
+  });
+
+  it('starts fresh records on a revised layout and keeps the old ones (#009)', () => {
+    const canyon = courseById('canyon');
+    expect(canyon.layout).toBe(2);
+    expect(recordKey(canyon, 1.8)).toBe('canyon#2');
+    expect(recordKey(canyon, 2.4)).toBe('canyon#2@2.4');
+    // a browser that flew the old canyon (and the meadow)
+    const store = new MemoryStore();
+    store.data.set('fpvdronesim.bestLaps', JSON.stringify({ canyon: 21, 'canyon@2.4': 20, meadow: 25, 'meadow@2.4': 22 }));
+    const laps = new BestLaps(store);
+    expect(laps.get(recordKey(canyon, 2.4))).toBe(Infinity);
+    expect(laps.get(recordKey(canyon, 1.8))).toBe(Infinity);
+    expect(laps.submit(recordKey(canyon, 2.4), 31.5)).toBe(true); // slower than the old 20 s, still a best
+    const reloaded = new BestLaps(store);
+    expect(reloaded.get(recordKey(canyon, 2.4))).toBe(31.5);
+    expect(reloaded.get(recordKey(canyon, 1.8))).toBe(Infinity);
+    expect(reloaded.get('canyon@2.4')).toBe(20); // the old layout's times are kept
+    expect(reloaded.get('canyon')).toBe(21);
+    expect(reloaded.get(recordKey(courseById('meadow'), 2.4))).toBe(22);
+    expect(reloaded.get(recordKey(courseById('meadow'), 1.8))).toBe(25);
   });
 
   it('hangs a gate from above, or stands it on an upper floor', () => {

@@ -81,7 +81,10 @@ export function addGateColliders(collision: CollisionWorld, gates: Gate[]): void
 }
 
 /** Best-lap key for a course flown with a gate size: bigger gates are easier, so each size keeps its
- * own record (the original 1.8 m gates keep the plain course id, so old records stay where they were). */
-export function recordKey(courseId: string, gateSize: number): string {
-  return gateSize === CLASSIC_GATE_SIZE ? courseId : `${courseId}@${gateSize}`;
+ * own record (the original 1.8 m gates keep the plain course id, so old records stay where they were).
+ * A revised gate layout starts afresh under `id#layout`; the first layout keeps the plain id. */
+export function recordKey(course: Pick<Course, 'id' | 'layout'>, gateSize: number): string {
+  const layout = course.layout ?? 1;
+  const id = layout > 1 ? `${course.id}#${layout}` : course.id;
+  return gateSize === CLASSIC_GATE_SIZE ? id : `${id}@${gateSize}`;
 }

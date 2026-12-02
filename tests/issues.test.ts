@@ -99,6 +99,26 @@ describe('thrust inversion uses the airspeed (#002)', () => {
     const q2 = make(new Vector3(0, 30, 0), new Vector3());
     expect(q2.throttleForThrust(W * 20)).toBe(1);
   });
+
+  it('idles for a zero request even where full output makes no thrust', () => {
+    const q = new Quad({ mass: 0.25, twr: 2, battery: false, turbulence: 0 });
+    q.reset(new Vector3(0, 10, 0), 0);
+    q.armed = true;
+    q.vel.set(0, 25, 0); // climbing faster than the props can push at full output
+    expect(q.throttleForThrust(0)).toBe(0);
+    expect(q.throttleForThrust(-1)).toBe(0);
+    expect(q.throttleForThrust(0.1)).toBe(1); // a positive request it cannot meet saturates
+    const probe = new Quad({ mass: 0.25, twr: 2, battery: false, turbulence: 0 });
+    probe.reset(new Vector3(0, 10, 0), 0);
+    probe.armed = true;
+    probe.motorTau = 1e-6;
+    probe.vel.set(0, 25, 0);
+    probe.step(0.001, 1, new Vector3(), null);
+    expect(probe.thrust.reduce((a, b) => a + b, 0)).toBe(0); // full output: no thrust at all here
+    const dead = new Quad({ battery: true, turbulence: 0 });
+    dead.battery.cells = 0;
+    expect(dead.throttleForThrust(0)).toBe(0);
+  });
 });
 
 describe('rotor-local inflow (#005)', () => {

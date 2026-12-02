@@ -84,7 +84,7 @@ scene.add(extCam);
 
 const input = new InputManager(settings);
 const race = new RaceTracker(world.gates);
-race.best = bestLaps.get(recordKey(course.id, world.gateSize));
+race.best = bestLaps.get(recordKey(course, world.gateSize));
 const hud = new Hud(document.getElementById('hud') as HTMLCanvasElement);
 const audio = new MotorAudio();
 const camPos = new THREE.Vector3();
@@ -204,7 +204,7 @@ function rebuildWorld(next: Course): void {
   settings.courseId = course.id;
   world = buildWorld(scene, renderer, course, settings.sim.gateSize);
   race.gates = world.gates;
-  race.best = bestLaps.get(recordKey(course.id, world.gateSize));
+  race.best = bestLaps.get(recordKey(course, world.gateSize));
   resetDrone();
   chaseHeading.reset(quad.q);
   if (import.meta.env.DEV) Object.assign(window, { __sim: { ...(window as unknown as { __sim: object }).__sim, world } });
@@ -363,7 +363,7 @@ function stepPhysics(dt: number): void {
         if (demo.active) showFlash(`DEMO LAP ${fmtTime(ev.time)}`);
         else {
           showFlash(`LAP ${fmtTime(ev.time)}${ev.best ? '  BEST!' : ''}`);
-          if (ev.best) bestLaps.submit(recordKey(course.id, world.gateSize), ev.time);
+          if (ev.best) bestLaps.submit(recordKey(course, world.gateSize), ev.time);
         }
       }
     }
@@ -495,7 +495,7 @@ function measureHover(dt: number): void {
   if (hover.stable > 2) hover.value = hover.avg;
 }
 // saved records only (demo laps never count)
-ui.bestLap = (id) => bestLaps.get(recordKey(id, settings.sim.gateSize));
+ui.bestLap = (id) => bestLaps.get(recordKey(courseById(id), settings.sim.gateSize));
 ui.hoverMeasurement = () => (isFinite(hover.value) ? { mixer: hover.value, live: hover.stable > 2 } : null);
 
 let last = performance.now();

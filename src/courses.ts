@@ -38,6 +38,9 @@ export interface Course {
   wind: WindSpec;
   /** gates in race order (a lap ends back through the first one) */
   gates: GateSpec[];
+  /** Revision of the gate layout (default 1). Bump it whenever gates move: best laps are kept per
+   * revision, so times set on the old layout stay stored but no longer count on the new one. */
+  layout?: number;
   /** take-off pad; yaw 0 faces -Z. Put it on the approach line of the first gate, facing it. */
   start: { x: number; z: number; yaw: number };
   /** where the pilot stands for the line-of-sight view (eye height included) */
@@ -127,6 +130,8 @@ export const COURSES: Course[] = [
       { x: 12, z: 30, bottom: 0.5 }, // out into the valley
       { x: -30, z: 45, bottom: 0.3 }, // the fast straight
     ],
+    // 2: gate 7 moved from (14, -86, bottom 6.5) to the apex of the turn off the ledge
+    layout: 2,
     // on the racing line 22 m before gate 1, facing it
     start: { x: -51.5, z: 38.3, yaw: 0.397 },
     // behind and to the right of the pad, clear of the line in from the last gate

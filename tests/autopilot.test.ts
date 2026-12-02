@@ -135,6 +135,43 @@ describe('autopilot demo', () => {
     expect(race.laps.length).toBe(1);
   });
 
+  // standard demo on a full pack (more thrust at idle than nominal): these gusts used to send it
+  // braking hard on the ledge, ballooning, then running wide into gate 7 (#008)
+  it.each([2.4, 1.5])('flies the canyon on a full pack in the gusts that crashed it (%s m gates)', (size) => {
+    const course = COURSES.find((c) => c.id === 'canyon')!;
+    const v = PRESETS.find((p) => p.id === 'standard')!.values;
+    const gates = buildGates(course, size);
+    const start = courseStart(course);
+    const world = new CollisionWorld();
+    addGateColliders(world, gates);
+    addSceneryColliders(world, sceneryItems(course));
+    const quad = new Quad({ turbulence: 0.5, battery: true, crash: true, crashSpeed: 9, twr: v.twr, mass: v.mass, dragScale: v.dragScale, motorTau: v.motorTau, elevation: course.elevation, groundCover: course.surface });
+    quad.wind = courseWind(course, 45);
+    quad.random = seededRng(46);
+    quad.reset(start.pos, start.yaw);
+    quad.armed = true;
+    const ap = new Autopilot({ maxSpeed: demoCruiseSpeed(quad, v.cameraTilt) });
+    expect(ap.maxSpeed).toBe(22);
+    ap.reset(start.pos);
+    const race = new RaceTracker(gates);
+    const sp = new Vector3(), prev = new Vector3();
+    let contacts = 0, passed = 0, t = 0;
+    while (race.laps.length < 1 && t < 60 && !quad.crashed) {
+      world.broadphase(quad.pos, 4);
+      const thr = ap.compute(quad, gates, race.next, sp, DT);
+      prev.copy(quad.pos);
+      quad.step(DT, thr, sp, world);
+      t += DT;
+      if (quad.lastImpact > 0) contacts++;
+      quad.lastImpact = 0;
+      if (race.update(prev, quad.pos, t)) passed++;
+    }
+    expect(quad.crashed).toBe(false);
+    expect(contacts).toBe(0);
+    expect(race.laps.length).toBe(1);
+    expect(passed).toBe(gates.length + 1); // every gate in order, and through the first again
+  });
+
   it('still completes a lap with battery sag enabled', () => {
     const r = flyDemo(45, true);
     expect(r.quad.crashed).toBe(false);

@@ -55,6 +55,8 @@ const MIN_DIVE_TILT = (35 * Math.PI) / 180;
 function descentDecel(decel: number, slope: number): number {
   return decel * Math.max(0.4, Math.min(1, 1 + 3 * slope));
 }
+/** How far ahead a coming descent already limits the planned braking (m). */
+const SLOPE_LOOKAHEAD = 12;
 /** Entry curve control points, as fractions of the start-to-join distance (see buildEntry). */
 const ENTRY_LEAVE = 0.3;
 const ENTRY_ALIGN = 0.4;
@@ -218,16 +220,37 @@ export class Autopilot {
     // speed profile: lateral-acceleration limit, then accel/decel passes around the loop
     const { maxSpeed, latAccel, accel, decel } = this.opts;
     for (const pt of this.path) pt.v = Math.min(maxSpeed, Math.sqrt(latAccel / Math.max(pt.k.length(), 1e-6)));
+    const slope = this.slopeAhead(this.path);
     for (let pass = 0; pass < 2; pass++) {
       for (let i = N - 1; i >= 0; i--) {
         const ds = tmp.subVectors(at(i + 1).p, at(i).p).length();
-        at(i).v = Math.min(at(i).v, Math.sqrt(at(i + 1).v ** 2 + 2 * descentDecel(decel, at(i).t.y) * ds));
+        at(i).v = Math.min(at(i).v, Math.sqrt(at(i + 1).v ** 2 + 2 * descentDecel(decel, slope[i]) * ds));
       }
       for (let i = 0; i < N; i++) {
         const ds = tmp.subVectors(at(i).p, at(i - 1).p).length();
         at(i).v = Math.min(at(i).v, Math.sqrt(at(i - 1).v ** 2 + 2 * accel * ds));
       }
     }
+  }
+
+  /**
+   * Steepest descent (most negative tangent y) from each sample over the next SLOPE_LOOKAHEAD metres:
+   * braking on the level just before a drop lifts the quad as much as braking on the drop, and it
+   * then starts down too high.
+   */
+  private slopeAhead(loop: PathPoint[]): number[] {
+    const n = loop.length;
+    const out = new Array<number>(n);
+    for (let i = 0; i < n; i++) {
+      let s = loop[i].t.y;
+      for (let j = i + 1, d = 0; d < SLOPE_LOOKAHEAD && j < i + n; j++) {
+        const b = loop[j % n];
+        d += loop[(j - 1) % n].p.distanceTo(b.p);
+        s = Math.min(s, b.t.y);
+      }
+      out[i] = s;
+    }
+    return out;
   }
 
   /** Finds the path sample closest to p, searching near the previous one (or the segment leading to the next gate). */
@@ -380,7 +403,9 @@ export class Autopilot {
     const h = Math.hypot(up.x, up.z);
     // Diving near minimum thrust the tilt buys next to no horizontal force, but the attitude still
     // sets the drag: leaned far back at speed the belly catches the air and lifts the quad. So the
-    // closer to the thrust floor, the less tilt (down to 35°).
+    // closer to the thrust floor, the less tilt (down to 35°). (Allowing the full tilt for the turn
+    // alone was tried: with the thrust vector this short, small changes in the lateral demand swung
+    // the bank from side to side.)
     const floorBlend = Math.max(0, Math.min(1, (up.y - 0.2 * G) / (0.3 * G)));
     const tiltLimit = MIN_DIVE_TILT + (this.maxTilt - MIN_DIVE_TILT) * floorBlend;
     const maxH = up.y * Math.tan(tiltLimit);

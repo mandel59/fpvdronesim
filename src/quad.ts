@@ -356,9 +356,11 @@ export class Quad {
    * autopilot and altitude hold, which command thrust rather than stick position.
    */
   throttleForThrust(thrustN: number): number {
+    // asking for nothing is idle, even where full output would not make any thrust either
+    if (!(thrustN > 0)) return 0;
     const cap = this.maxMotorThrust * this.thrustScale;
     if (!(cap > 0)) return 1;
-    const perMotor = Math.max(0, thrustN) / 4 / cap;
+    const perMotor = thrustN / 4 / cap;
     // the props feel the air moving through them: airspeed along the thrust axis, as in step()
     _bodyUp.set(0, 1, 0).applyQuaternion(this.q);
     const vAxial = _tmp.subVectors(this.vel, this.windVel).dot(_bodyUp);
