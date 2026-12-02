@@ -223,6 +223,80 @@ describe('propwash when sinking into the own wake (#006)', () => {
   });
 });
 
+describe('sinking with speed across the disc leaves the wake behind (#006)', () => {
+  /** mean and standard deviation of one prop's thrust at hover output, level, flying at `vel` */
+  const thrustStats = (vel: Vector3) => {
+    const q = new Quad({ battery: false, turbulence: 0.5 });
+    q.random = seededRng(42);
+    q.reset(new Vector3(0, 100, 0), 0);
+    q.motorTau = 1e9;
+    const u = q.idle + q.throttleForThrust(q.mass * G) * (1 - q.idle);
+    let s = 0, s2 = 0;
+    const n = 4000;
+    for (let i = 0; i < n; i++) {
+      q.motor.fill(u);
+      q.vel.copy(vel);
+      q.q.identity();
+      q.w.set(0, 0, 0);
+      q.step(0.001, 0, new Vector3(), null);
+      s += q.thrust[0];
+      s2 += q.thrust[0] ** 2;
+    }
+    return { mean: s / n, sigma: Math.sqrt(Math.max(0, s2 / n - (s / n) ** 2)) };
+  };
+
+  it('keeps the vortex ring loss only while the speed across is small against v_h (~7 m/s here)', () => {
+    const still = thrustStats(new Vector3()).mean;
+    const sink = (across: number) => thrustStats(new Vector3(across, -8, 0)).mean / still;
+    expect(sink(0)).toBeLessThan(0.9); // straight down, mu ~0.12: the ring's loss
+    expect(sink(3)).toBeGreaterThan(sink(0)); // fading
+    expect(sink(3)).toBeLessThan(0.97);
+    expect(sink(8)).toBeCloseTo(1, 1); // past ~0.85 v_h the ring is gone (the mean of the fluctuation is ±1%)
+    expect(sink(20)).toBeCloseTo(1, 1);
+  });
+
+  it('fluctuates while the descent is steeper than ~20° to the disc, not shallower', () => {
+    const at = (across: number) => thrustStats(new Vector3(across, -8, 0)).sigma;
+    const straight = at(0);
+    expect(straight).toBeGreaterThan(0.05);
+    expect(at(12)).toBeCloseTo(straight, 2); // 34°: still in it (measured out to 1.5 v_h across)
+    expect(at(20)).toBeLessThan(straight); // 22°: fading
+    expect(at(20)).toBeGreaterThan(0.2 * straight);
+    expect(at(40)).toBeLessThan(0.01); // 11°: clear
+  });
+});
+
+describe('prop torque and motor power (#007)', () => {
+  it('has the measured static torque / thrust of a 5-inch prop', () => {
+    const q = new Quad({ battery: false, turbulence: 0 });
+    q.reset(new Vector3(0, 50, 0), 0);
+    q.motorTau = 1e9;
+    q.motor.fill(0.5);
+    q.step(0.001, 0, new Vector3(), null);
+    expect(q.torque[0] / q.thrust[0]).toBeCloseTo(0.0113, 4); // 76 mN·m at 6.8 N (Bogaerts 2023)
+  });
+
+  it('draws more from the pack than it puts on the shafts, held still at any throttle', () => {
+    for (const thr of [0.3, 0.7, 1]) {
+      const q = new Quad({ battery: true, turbulence: 0 });
+      q.reset(new Vector3(0, 50, 0), 0);
+      q.armed = true;
+      for (let i = 0; i < 1000; i++) {
+        q.pos.set(0, 50, 0);
+        q.vel.set(0, 0, 0);
+        q.q.identity();
+        q.w.set(0, 0, 0);
+        q.step(0.001, thr, new Vector3(), null);
+      }
+      let shaft = 0;
+      for (let i = 0; i < 4; i++) shaft += Math.abs(q.torque[i]) * q.propOmega(i);
+      const pack = q.battery.voltage * q.battery.current;
+      expect(shaft / pack, `throttle ${thr}`).toBeLessThan(0.85);
+      expect(shaft / pack, `throttle ${thr}`).toBeGreaterThan(0.5);
+    }
+  });
+});
+
 describe('Dryden scales in the right units (#003)', () => {
   it('matches MIL-F-8785C at 100 m', () => {
     const s = drydenScales(100);

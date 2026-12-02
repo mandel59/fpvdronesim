@@ -55,6 +55,8 @@ const MIN_DIVE_TILT = (35 * Math.PI) / 180;
 function descentDecel(decel: number, slope: number): number {
   return decel * Math.max(0.4, Math.min(1, 1 + 3 * slope));
 }
+/** Time constant of the thrust direction at the autopilot's minimum thrust (s); none from half a g up. */
+const FLOOR_SMOOTHING = 0.12;
 /** How far ahead a coming descent already limits the planned braking (m). */
 const SLOPE_LOOKAHEAD = 12;
 /** Entry curve control points, as fractions of the start-to-join distance (see buildEntry). */
@@ -98,6 +100,8 @@ export class Autopilot {
   private readonly _qDes = new Quaternion();
   private readonly _qErr = new Quaternion();
   private readonly _bodyUp = new Vector3();
+  /** thrust direction asked for at the last step (zero after a reset) */
+  private readonly _upPrev = new Vector3();
 
   constructor(opts: Partial<AutopilotOptions> = {}) {
     // tuned in simulation: 18 m/s is reliable; around 22 m/s it starts to clip the first gate
@@ -124,6 +128,7 @@ export class Autopilot {
   reset(startPos?: Vector3): void {
     this.idx = -1;
     this.vertI = 0;
+    this._upPrev.set(0, 0, 0);
     this.entry.length = 0;
     this.entryIdx = 0;
     this.entryFrom = startPos ? startPos.clone() : null;
@@ -415,6 +420,13 @@ export class Autopilot {
     }
     const thrustN = quad.mass * up.length();
     up.normalize();
+    // Near the floor the thrust vector is short, so small changes in the horizontal demand swing its
+    // direction a long way -- for next to no horizontal force. Swinging the attitude round costs lift
+    // instead (air mode raises the collective to turn the quad, and the props meet the air at an angle),
+    // so smooth the direction there.
+    const smooth = FLOOR_SMOOTHING * (1 - floorBlend);
+    if (this._upPrev.lengthSq() > 0 && smooth > 0) up.lerp(this._upPrev, smooth / (smooth + dt)).normalize();
+    this._upPrev.copy(up);
 
     // collective: the wanted thrust vector projected on the current body axis (as PX4 does). Dividing
     // by the attitude error instead (to hold the component along the wanted direction) pushes hard

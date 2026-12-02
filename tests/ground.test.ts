@@ -48,7 +48,9 @@ describe('ground contact', () => {
   });
 
   it('flying nose-down into the ground strikes the props and trips the quad', () => {
-    const r = run({ armed: true, throttle: 0.2, vel: [0, -1, -12], y: 0.1, pitchDeg: 25, pitchStick: 0.45, secs: 3 });
+    // (pushing on at 0.6 pitch stick: at 0.45 whether it trips or slides on nose-down on the grass
+    // turned on details such as the props' torque / thrust ratio)
+    const r = run({ armed: true, throttle: 0.2, vel: [0, -1, -12], y: 0.1, pitchDeg: 25, pitchStick: 0.6, secs: 3 });
     expect(r.stopT).toBeLessThan(2.5);
     expect(r.up).toBeLessThan(0.5); // tipped over
   });

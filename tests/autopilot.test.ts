@@ -136,8 +136,13 @@ describe('autopilot demo', () => {
   });
 
   // standard demo on a full pack (more thrust at idle than nominal): these gusts used to send it
-  // braking hard on the ledge, ballooning, then running wide into gate 7 (#008)
-  it.each([2.4, 1.5])('flies the canyon on a full pack in the gusts that crashed it (%s m gates)', (size) => {
+  // braking hard on the ledge, ballooning, then running wide into gate 7 or over it (#008)
+  it.each([
+    [2.4, 45],
+    [1.5, 45],
+    [1.5, 76],
+    [2.4, 76],
+  ])('flies the canyon on a full pack in the gusts that crashed it (%s m gates, wind seed %s)', (size, seed) => {
     const course = COURSES.find((c) => c.id === 'canyon')!;
     const v = PRESETS.find((p) => p.id === 'standard')!.values;
     const gates = buildGates(course, size);
@@ -146,8 +151,8 @@ describe('autopilot demo', () => {
     addGateColliders(world, gates);
     addSceneryColliders(world, sceneryItems(course));
     const quad = new Quad({ turbulence: 0.5, battery: true, crash: true, crashSpeed: 9, twr: v.twr, mass: v.mass, dragScale: v.dragScale, motorTau: v.motorTau, elevation: course.elevation, groundCover: course.surface });
-    quad.wind = courseWind(course, 45);
-    quad.random = seededRng(46);
+    quad.wind = courseWind(course, seed);
+    quad.random = seededRng(seed + 1);
     quad.reset(start.pos, start.yaw);
     quad.armed = true;
     const ap = new Autopilot({ maxSpeed: demoCruiseSpeed(quad, v.cameraTilt) });

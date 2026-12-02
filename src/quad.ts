@@ -14,12 +14,10 @@ export const G = 9.81;
 const THRUST_LIN = 0.25;
 /** Voltage at which the max thrust (TWR) is specified. */
 const V_NOMINAL = 15.2;
-/** Current of one motor of the reference quad (650 g, TWR 7: a 5-inch) at full throttle on a
- * nominal-voltage pack (A). */
-const MOTOR_FULL_AMPS = 25;
-/** Full-throttle thrust of one motor of that reference quad (N). Current is scaled from absolute
- * thrust against it, so the same weight on the same props costs the same power whatever the motors
- * could do: a lower-TWR (smaller-motor) quad hovers on the same current and simply tops out lower. */
+/** Full-throttle thrust of one motor of the reference quad (650 g, TWR 7: a 5-inch) on a nominal pack
+ * (N). Prop rpm follows the absolute thrust against it (see rpmAt), so the same weight on the same
+ * props spins them as fast and costs the same power whatever the motors could do: a lower-TWR quad
+ * hovers on the same current and simply tops out lower. */
 const REF_MOTOR_THRUST = (7 * 0.65 * 9.81) / 4;
 /** Axial airspeed at which a prop stops producing thrust, per unit of rpm (rpmAt = 1 is the
  * reference motor at full throttle on a nominal pack): pitch speed ~ prop pitch x rpm (m/s). */
@@ -46,24 +44,80 @@ const WAKE_SIGMA = [0, 0.12, 0.075, 0.05, 0.04];
 const WAKE_TAU = 0.008;
 /** "Turbulence" setting at which the dirty-air disturbances match the measurements above. */
 const TURBULENCE_MEASURED = 0.5;
+/**
+ * Sinking while also moving through the air across the disc, the wake is left behind. Measured on a
+ * tilted motor + prop in a wind tunnel (Talaeizadeh et al. 2019, arXiv 1909.09069, Fig. 8): thrust
+ * fluctuations of 10% or more wherever the descent is steeper than ~20° to the disc plane (out to
+ * 1.5x the hover induced velocity across it), and not below. The fluctuation fades in over 15-25°.
+ */
+const WAKE_ANGLE_LO = Math.tan((15 * Math.PI) / 180);
+const WAKE_ANGLE_HI = Math.tan((25 * Math.PI) / 180);
+/** The mean-thrust loss of the vortex ring needs the ring to stay on the disc: by Onera's criterion
+ * with the asymmetry correction k = 6 used there (same paper, Fig. 5) it is gone at a speed across
+ * the disc of ~0.85 v_h. (The windmill brake's extra thrust is the axial flow's momentum and stays.) */
+const VORTEX_RING_EDGE = 0.85;
+/** Hover induced velocity v_h = sqrt(T / 2 rho A) of a 5-inch prop at rpmAt = 1 (m/s). It goes with rpm:
+ * thrust ~ density x rpm², so the density cancels. */
+const INDUCED_VEL = Math.sqrt(REF_MOTOR_THRUST / (2 * 1.225 * Math.PI * 0.0635 ** 2));
+
+/**
+ * Prop torque. Static torque / thrust of the 5x4.5x3: 76 mN·m at 6.8 N (20,000 rpm), 44 at 3.8
+ * (15,000), 19.5 at 1.7 (10,000) (Bogaerts 2023, Fig. A.2 / A.8). The same torque turns the quad in yaw
+ * and loads the motor.
+ */
+const TORQUE_PER_THRUST = 0.0113;
+/** Torque relative to static at the same rpm, climbing (inflow from above), against v / (omega R)
+ * (Fig. A.7-A.8, 10,000-20,000 rpm): falls much later than the thrust does, so the prop's efficiency
+ * rises with the inflow. Normalised by the 4 m/s point: the climb runs (rotor turned round on the
+ * stand) read a steady ~8% low against the static run at every rpm. Past ~0.38 the air drives it. */
+const TORQUE_CLIMB_MU = [0, 0.1, 0.15, 0.2, 0.25, 0.3, 0.376];
+const TORQUE_CLIMB = [1, 0.98, 0.9, 0.78, 0.58, 0.38, 0];
+/** ... descending (Fig. A.8-A.9): flat through the vortex ring, then rising with the thrust (2.8x at
+ * mu 0.38 at 10,000 rpm, 5.8x at 0.75 at 5,000 rpm): the prop still takes power, it is not windmilling. */
+const TORQUE_DESCENT_MU = [0, 0.06, 0.13, 0.2, 0.38];
+const TORQUE_DESCENT = [1, 1.08, 0.98, 1.1, 2.8];
+/** Prop shaft speed at rpmAt = 1 (rad/s). */
+const OMEGA_REF = TIP_SPEED / 0.0635;
+/**
+ * Motor and ESC behind the battery current: a 2207-size 2400 kV motor (speed constant in rad/s per V,
+ * winding resistance, no-load current) and ESC efficiency. Input power = shaft power (torque x speed) +
+ * no-load loss (I0 x back EMF) + copper loss (I² R). At full throttle on a nominal pack: 338 W on the
+ * shaft at 2,680 rad/s, 33 A in the winding at 12.9 V (under the 15.2 V supply), ~118 A from the pack.
+ */
+const MOTOR_KV = (2400 * 2 * Math.PI) / 60;
+const MOTOR_R = 0.07;
+const MOTOR_I0 = 1.2;
+const ESC_EFFICIENCY = 0.95;
+
+/** Piecewise-linear table lookup, with a straight line past the last point. */
+function lookup(xs: number[], ys: number[], x: number, slopeBeyond: number): number {
+  const n = xs.length;
+  if (x >= xs[n - 1]) return ys[n - 1] + slopeBeyond * (x - xs[n - 1]);
+  let i = 1;
+  while (x > xs[i]) i++;
+  const f = Math.max(0, (x - xs[i - 1]) / (xs[i] - xs[i - 1]));
+  return ys[i - 1] + (ys[i] - ys[i - 1]) * f;
+}
 
 function wakeSigma(mu: number): number {
-  const n = WAKE_MU.length;
-  if (mu >= WAKE_MU[n - 1]) return WAKE_SIGMA[n - 1];
-  let i = 1;
-  while (mu > WAKE_MU[i]) i++;
-  const f = (mu - WAKE_MU[i - 1]) / (WAKE_MU[i] - WAKE_MU[i - 1]);
-  return WAKE_SIGMA[i - 1] + (WAKE_SIGMA[i] - WAKE_SIGMA[i - 1]) * Math.max(0, f);
+  return lookup(WAKE_MU, WAKE_SIGMA, mu, 0);
 }
 
 /** Thrust relative to static at the same rpm for a prop descending at advance ratio mu (see above). */
 export function descentThrust(mu: number): number {
-  const n = DESCENT_MU.length;
-  if (mu >= DESCENT_MU[n - 1]) return DESCENT_THRUST[n - 1] + DESCENT_SLOPE * (mu - DESCENT_MU[n - 1]);
-  let i = 1;
-  while (mu > DESCENT_MU[i]) i++;
-  const f = (mu - DESCENT_MU[i - 1]) / (DESCENT_MU[i] - DESCENT_MU[i - 1]);
-  return DESCENT_THRUST[i - 1] + (DESCENT_THRUST[i] - DESCENT_THRUST[i - 1]) * Math.max(0, f);
+  return lookup(DESCENT_MU, DESCENT_THRUST, mu, DESCENT_SLOPE);
+}
+
+/** Prop torque relative to static at the same rpm, for axial airspeed vAxial (> 0: from above). */
+export function torqueFactor(vAxial: number, rpm: number): number {
+  const mu = Math.abs(vAxial) / Math.max(TIP_SPEED * rpm, 1e-6);
+  return vAxial >= 0 ? Math.max(-0.5, lookup(TORQUE_CLIMB_MU, TORQUE_CLIMB, mu, -5)) : lookup(TORQUE_DESCENT_MU, TORQUE_DESCENT, mu, DESCENT_SLOPE);
+}
+
+/** How much of the sinking-into-the-wake fluctuation a prop sees, sinking at vDown with vEdge across. */
+function wakeWeight(vDown: number, vEdge: number): number {
+  if (vEdge < 1e-6) return 1;
+  return clamp((vDown / vEdge - WAKE_ANGLE_LO) / (WAKE_ANGLE_HI - WAKE_ANGLE_LO), 0, 1);
 }
 
 /**
@@ -272,6 +326,8 @@ const _rxn = new Vector3();
 const _dq = new Quaternion();
 const _axis = new Vector3();
 const _bodyUp = new Vector3();
+const _vAxial = [0, 0, 0, 0];
+const _torqueF = [0, 0, 0, 0];
 
 function gauss(rand: Rng): number {
   return (rand() + rand() + rand() - 1.5) * 2;
@@ -285,8 +341,10 @@ export class Quad {
   twr = 7;
   motorTau = 0.02;
   idle = 0.05;
-  /** Prop drag torque / thrust ratio (m) */
-  yawCoef = 0.016;
+  /** Prop drag torque / thrust ratio, static (m): see TORQUE_PER_THRUST */
+  yawCoef = TORQUE_PER_THRUST;
+  /** Drag torque of each prop this step (N·m; the reaction on the frame takes the spin direction's sign) */
+  readonly torque = [0, 0, 0, 0];
   /**
    * Body-frame drag, F = lin v + quad v|v| per axis (x side, y top, z front), N per m/s and N per (m/s)².
    * Calibrated to a 5-inch quad: frontal CdA ~0.015 m² (quad.z 0.009), top ~0.033 m² with the props
@@ -406,9 +464,11 @@ export class Quad {
     const perMotor = thrustN / 4 / cap;
     // the props feel the air moving through them: airspeed along the thrust axis, as in step()
     _bodyUp.set(0, 1, 0).applyQuaternion(this.q);
-    const vAxial = _tmp.subVectors(this.vel, this.windVel).dot(_bodyUp);
+    _tmp.subVectors(this.vel, this.windVel);
+    const vAxial = _tmp.dot(_bodyUp);
+    const vEdge = Math.sqrt(Math.max(0, _tmp.lengthSq() - vAxial * vAxial));
     // thrust fraction at output u (rises with u), solved by bisection; saturates past full output
-    const f = (u: number) => thrustCurve(u) * this.inflowFactor(vAxial, this.rpmAt(u), 0);
+    const f = (u: number) => thrustCurve(u) * this.inflowFactor(vAxial, this.rpmAt(u), 0, vEdge);
     let u = 1;
     if (f(1) > perMotor) {
       let lo = 0, hi = 1;
@@ -434,15 +494,26 @@ export class Quad {
     return Math.sqrt((thrustCurve(u) * this.maxMotorThrust) / REF_MOTOR_THRUST) * v;
   }
 
+  /** Shaft speed of prop i (rad/s). */
+  propOmega(i: number): number {
+    return this.rpmAt(this.motor[i]) * OMEGA_REF;
+  }
+
   /** Speed of motor i (see rpmAt): drives the motor sound pitch. */
   motorRpm(i: number): number {
     return this.rpmAt(this.motor[i]);
   }
 
   /** Thrust factor from air flowing through the prop disc along its axis, for a prop at the given
-   * rpm: climbing / fast flight lowers it; descending into its own wake see descentThrust. */
-  private inflowFactor(vAxial: number, rpm: number, lo: number): number {
-    if (vAxial < 0) return descentThrust(-vAxial / Math.max(TIP_SPEED * rpm, 1e-6));
+   * rpm: climbing / fast flight lowers it; descending into its own wake see descentThrust (its vortex
+   * ring loss fades with the airspeed across the disc, vEdge: VORTEX_RING_EDGE). */
+  private inflowFactor(vAxial: number, rpm: number, lo: number, vEdge = 0): number {
+    if (vAxial < 0) {
+      const f = descentThrust(-vAxial / Math.max(TIP_SPEED * rpm, 1e-6));
+      if (f >= 1) return f;
+      const ring = clamp(1 - vEdge / Math.max(VORTEX_RING_EDGE * INDUCED_VEL * rpm, 1e-6), 0, 1);
+      return 1 - ring * (1 - f);
+    }
     return clamp(1 - vAxial / (PITCH_SPEED * rpm + 2), lo, 1);
   }
 
@@ -573,19 +644,35 @@ export class Quad {
     _fb.set(0, 0, 0);
     _tau.set(0, 0, 0);
     for (let i = 0; i < 4; i++) this.motor[i] += (cmd[i] - this.motor[i]) * kLag;
-    // electrical load: power ~ thrust^1.3 (prop + motor efficiency, between ideal 1.5 and real low-load
-    // losses), current = power / voltage. Thrust is taken in newtons against the reference motor, so
-    // hover current depends on the weight, not on how much spare power the airframe has; and the
-    // current falls with the voltage instead of staying at 100 A on an empty pack. Thrust at a given
-    // output goes as voltage², so current = k (v / V_NOMINAL)^1.6: solved together with the sag.
+    // airflow at each rotor: along the axis the body's, plus (w x r).y from rolling / pitching -- the
+    // rotor moving up meets more inflow and loses thrust, the one moving down gains: prop damping
+    const vEdge = Math.hypot(_vb.x, _vb.z);
+    for (let i = 0; i < 4; i++) {
+      const m = this.motors[i];
+      _vAxial[i] = _vb.y + this.w.z * m.x - this.w.x * m.z;
+      _torqueF[i] = turtle ? 1 : torqueFactor(_vAxial[i], this.rpmAt(this.motor[i]));
+    }
+    // electrical load: each motor's input power for its prop torque and speed (see MOTOR_KV; torque
+    // constant = 1 / speed constant; air driving a prop is not fed back), current = power / voltage. Torque and thrust go as voltage² and speed as voltage at a given
+    // output, so the current falls with the voltage (no 100 A on an empty pack): solved together with
+    // the sag. Rpm follows the absolute thrust, so hover current depends on the weight, not on how much
+    // spare power the airframe has; thinner air needs more rpm, hence power, for the same thrust.
     if (this.batteryEnabled) {
-      // thinner air needs more power for the same thrust (induced power ~ T^1.5 / sqrt(density))
-      const densityPower = 1 / Math.sqrt(this.airDensity);
       const tNominal = this.maxMotorThrust * this.airDensity;
-      let k = 0;
-      for (let i = 0; i < 4; i++) k += Math.pow((thrustCurve(this.motor[i]) * tNominal) / REF_MOTOR_THRUST, 1.3);
-      k *= MOTOR_FULL_AMPS * densityPower;
-      this.battery.solve(dt, (v) => 0.5 + k * Math.pow(v / V_NOMINAL, 1.6));
+      let a = 0, b = 0, c = 0; // current = (a s² + b + c s³) / V_NOMINAL with s = v / V_NOMINAL
+      for (let i = 0; i < 4; i++) {
+        const tc = thrustCurve(this.motor[i]);
+        const q0 = Math.max(0, this.yawCoef * tc * tNominal * _torqueF[i]);
+        const w0 = Math.sqrt((tc * this.maxMotorThrust) / REF_MOTOR_THRUST) * OMEGA_REF;
+        a += q0 * w0;
+        b += (MOTOR_I0 * w0) / MOTOR_KV;
+        c += (q0 * MOTOR_KV) ** 2 * MOTOR_R;
+      }
+      const k = 1 / (ESC_EFFICIENCY * V_NOMINAL);
+      this.battery.solve(dt, (v) => {
+        const s = v / V_NOMINAL;
+        return 0.5 + (a * s * s + b + c * s * s * s) * k;
+      });
     }
     // thrust at this step's voltage
     const tNow = this.maxMotorThrust * this.thrustScale;
@@ -594,27 +681,29 @@ export class Quad {
     for (let i = 0; i < 4; i++) {
       const m = this.motors[i];
       const u = this.motor[i];
-      // axial airspeed at this rotor: the body's, plus (w x r).y from rolling / pitching -- the rotor
-      // moving up meets more inflow and loses thrust, the one moving down gains: prop damping
-      const vAxial = _vb.y + this.w.z * m.x - this.w.x * m.z;
+      const vAxial = _vAxial[i];
       const rpm = this.rpmAt(u);
-      const inflow = this.inflowFactor(vAxial, rpm, 0);
+      const inflow = this.inflowFactor(vAxial, rpm, 0, vEdge);
       const tStatic = thrustCurve(u) * tNow;
       // props spinning backwards push the other way, and much less efficiently
       let t = turtle ? -TURTLE_EFFICIENCY * tStatic : tStatic * inflow;
-      // sinking into its own wake, each prop's thrust fluctuates on its own (propwash)
+      let q = turtle ? this.yawCoef * t : this.yawCoef * tStatic * _torqueF[i];
+      // sinking into its own wake, each prop's thrust (and torque) fluctuates on its own: propwash
       if (this.turbulence > 0) {
         this.wakeNoise[i] = wakeA * this.wakeNoise[i] + wakeB * gauss(this.random);
         if (vAxial < 0 && !turtle) {
           const mu = -vAxial / Math.max(TIP_SPEED * rpm, 1e-6);
-          t += tStatic * wakeSigma(mu) * (this.turbulence / TURBULENCE_MEASURED) * this.wakeNoise[i];
+          const dT = tStatic * wakeSigma(mu) * wakeWeight(-vAxial, vEdge) * (this.turbulence / TURBULENCE_MEASURED) * this.wakeNoise[i];
+          t += dT;
+          q += this.yawCoef * dT;
         }
       }
       this.thrust[i] = t;
+      this.torque[i] = q;
       _fb.y += t;
       _tau.x += -m.z * t;
       _tau.z += m.x * t;
-      _tau.y += m.s * this.yawCoef * t;
+      _tau.y += m.s * q;
     }
 
     // aerodynamic drag (body frame, anisotropic)
