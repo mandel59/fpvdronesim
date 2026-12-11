@@ -260,4 +260,4 @@ describe('autopilot demo', () => {
     expect(tracker.misses).toBe(0);
     expect(race.laps.length).toBe(1);
   });
-});
+});
