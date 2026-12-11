@@ -29,9 +29,25 @@ export function txExpo(x: number, expoPct: number): number {
 }
 
 /**
+ * Slope of the smooth curve at point k, in % per segment: the mean of the straight segments on both
+ * sides, held to what keeps the cubic between two points from leaving their range (Fritsch & Carlson
+ * 1980, monotone cubic interpolation): level at a peak, a dip or next to a level segment, and at most
+ * three times as steep as the flatter neighbour.
+ */
+function smoothSlope(points: readonly number[], k: number): number {
+  const rise = (segment: number) => points[segment + 1] - points[segment];
+  if (k === 0) return rise(0);
+  if (k === points.length - 1) return rise(k - 1);
+  const before = rise(k - 1), after = rise(k);
+  if (before * after <= 0) return 0;
+  const steepest = 3 * Math.min(Math.abs(before), Math.abs(after));
+  return clamp((before + after) / 2, -steepest, steepest);
+}
+
+/**
  * Evaluates a curve with evenly spaced points (x = -1..1, values in %) and returns -1..1.
- * Smooth mode is a cubic Hermite spline through the points (finite-difference tangents),
- * which, like EdgeTX's smooth curves, can overshoot between points; the result is clamped.
+ * Smooth mode is a monotone cubic through the points, as on EdgeTX: between two points it stays
+ * between their values.
  */
 export function evalCurve(x: number, points: readonly number[], smooth: boolean): number {
   const n = points.length;
@@ -40,13 +56,7 @@ export function evalCurve(x: number, points: readonly number[], smooth: boolean)
   const f = t - i;
   const p0 = points[i] / 100, p1 = points[i + 1] / 100;
   if (!smooth) return p0 + (p1 - p0) * f;
-  const m = (k: number) => {
-    // tangent per segment unit
-    if (k <= 0) return (points[1] - points[0]) / 100;
-    if (k >= n - 1) return (points[n - 1] - points[n - 2]) / 100;
-    return (points[k + 1] - points[k - 1]) / 200;
-  };
-  const m0 = m(i), m1 = m(i + 1);
+  const m0 = smoothSlope(points, i) / 100, m1 = smoothSlope(points, i + 1) / 100;
   const f2 = f * f, f3 = f2 * f;
   const y = (2 * f3 - 3 * f2 + 1) * p0 + (f3 - 2 * f2 + f) * m0 + (-2 * f3 + 3 * f2) * p1 + (f3 - f2) * m1;
   return clamp(y, -1, 1);

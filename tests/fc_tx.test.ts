@@ -25,6 +25,26 @@ describe('transmitter (EdgeTX-like)', () => {
     expect(evalCurve(-0.75, pts, false)).toBeCloseTo(-0.6, 9);
   });
 
+  it('smooth curve stays between neighbouring points, level where they are level', () => {
+    for (const pts of [[-100, -30, -30, -30, 100], [-100, -40, -30, -20, 100], [-100, -100, 0, 100, 100], [-100, 60, -20, 0, 100], [100, 90, 0, -5, -100]]) {
+      for (let i = 0; i < 4; i++) {
+        const lo = Math.min(pts[i], pts[i + 1]) / 100, hi = Math.max(pts[i], pts[i + 1]) / 100;
+        let prev = pts[i] / 100;
+        for (let k = 0; k <= 50; k++) {
+          const y = evalCurve(-1 + (i + k / 50) / 2, pts, true);
+          expect(y).toBeGreaterThanOrEqual(lo - 1e-9);
+          expect(y).toBeLessThanOrEqual(hi + 1e-9);
+          expect((y - prev) * Math.sign(pts[i + 1] - pts[i])).toBeGreaterThanOrEqual(-1e-9);
+          prev = y;
+        }
+      }
+    }
+    expect(evalCurve(0.2, [-100, -30, -30, -30, 100], true)).toBeCloseTo(-0.3, 9);
+    // slope at the centre: the mean of 10 and 80 % per segment is 45, held to 3 x 10
+    const pts = [-100, -10, 0, 80, 100], h = 1e-4;
+    expect((evalCurve(h, pts, true) - evalCurve(0, pts, true)) / h).toBeCloseTo(0.6, 2); // per unit x: 2 segments
+  });
+
   it('throttle curve maps the 0..1 throttle range', () => {
     const tx = defaultTx();
     expect(txThrottle(0, tx)).toBeCloseTo(0, 9);
