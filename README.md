@@ -216,3 +216,9 @@ src/
   main.ts        メインループ
 tests/           Vitest のユニットテスト
 ```
+
+## ライセンス
+
+このリポジトリのコードは [MIT-0](LICENSE)（MIT No Attribution）で公開しています。著作権表示なしで、自由に利用・改変・再配布できます。
+
+ビルド結果（`dist/`）には [three.js](https://github.com/mrdoob/three.js)（MIT License）が含まれます。この部分は MIT-0 の対象外で、再配布するときは three.js の著作権表示とライセンス文が必要です。ビルド時に、その内容を `dist/third-party-licenses.txt` に出力します（アプリの設定メニュー「アプリ情報」タブにも表示します）。
