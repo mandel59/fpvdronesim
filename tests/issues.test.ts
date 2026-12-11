@@ -254,9 +254,41 @@ describe('sinking with speed across the disc leaves the wake behind (#006)', () 
     const sink = (across: number) => thrustStats(new Vector3(across, -8, 0)).mean / still;
     expect(sink(0)).toBeLessThan(0.9); // straight down, mu ~0.12: the ring's loss
     expect(sink(3)).toBeGreaterThan(sink(0)); // fading
-    expect(sink(3)).toBeLessThan(0.97);
-    expect(sink(8)).toBeCloseTo(1, 1); // past ~0.85 v_h the ring is gone (the mean of the fluctuation is ±1%)
-    expect(sink(20)).toBeCloseTo(1, 1);
+    expect(sink(3)).toBeLessThan(1.1);
+    expect(sink(8)).toBeGreaterThan(1.3); // past v_h the ring is gone, and the sinking adds thrust
+    expect(sink(20)).toBeGreaterThan(1.3);
+  });
+
+  it('gains thrust sinking with speed across, as measured in flight (NeuroBEM)', () => {
+    // thrust / static at the same rpm, by descent ratio and speed across / v_h: the flights' means
+    const still = thrustStats(new Vector3()).mean;
+    const tip = 170 * Math.sqrt(still / 11.16), vh = (19 * tip) / 170;
+    const at = (mu: number, edge: number) => thrustStats(new Vector3(edge * vh, -mu * tip, 0)).mean / still;
+    for (const [mu, edge, measured] of [[0.05, 0.5, 1.1], [0.05, 0.75, 1.2], [0.07, 0.75, 1.27], [0.05, 1.1, 1.38]]) {
+      expect(Math.abs(at(mu, edge) - measured), `mu ${mu}, ${edge} v_h`).toBeLessThan(0.09);
+    }
+    // level flight and straight descents are left as they were
+    expect(at(0, 1.1)).toBeCloseTo(1, 1);
+    expect(at(0.05, 0)).toBeCloseTo(1.02, 1);
+    // no further gain than measured (mu 0.1) until the windmill brake passes it
+    expect(at(0.2, 1.1)).toBeCloseTo(at(0.12, 1.1), 1);
+    expect(at(0.4, 1.1)).toBeCloseTo(at(0.4, 0), 1);
+  });
+
+  it('the thrust inversion agrees with it', () => {
+    const q = new Quad({ battery: false, turbulence: 0 });
+    for (const [down, across] of [[3, 4], [6, 8], [10, 12], [15, 5]]) {
+      for (const need of [2, 6, 12]) {
+        q.reset(new Vector3(0, 100, 0), 0);
+        q.vel.set(across, -down, 0);
+        const u = q.idle + q.throttleForThrust(need) * (1 - q.idle);
+        if (u <= q.idle + 1e-6) continue; // windmilling makes more than that already
+        q.motorTau = 1e9;
+        q.motor.fill(u);
+        q.step(0.001, 0, new Vector3(), null);
+        expect(q.thrust.reduce((a, b) => a + b, 0), `${down} down, ${across} across`).toBeCloseTo(need, 1);
+      }
+    }
   });
 
   it('fluctuates while the descent is steeper than ~20° to the disc, not shallower', () => {

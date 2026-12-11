@@ -49,10 +49,16 @@ const TURBULENCE_MEASURED = 0.5;
  */
 const WAKE_ANGLE_LO = Math.tan((15 * Math.PI) / 180);
 const WAKE_ANGLE_HI = Math.tan((25 * Math.PI) / 180);
-/** The mean-thrust loss of the vortex ring needs the ring to stay on the disc: by Onera's criterion
- * with the asymmetry correction k = 6 used there (same paper, Fig. 5) it is gone at a speed across
- * the disc of ~0.85 v_h. (The windmill brake's extra thrust is the axial flow's momentum and stays.) */
-const VORTEX_RING_EDGE = 0.85;
+/**
+ * Mean thrust while sinking with speed across the disc: the props meet clean air from below and gain
+ * thrust instead of losing it to the vortex ring. From the NeuroBEM flights of a 5-inch quad (Bauersfeld
+ * et al. 2021; 7 flights, body rates under 3 rad/s, thrust at the measured rpm): 1 + 7 mu in full,
+ * coming in with the square of the speed across up to v_h. Fitted with each flight left out in turn the
+ * slope stays at 6.5-7.5 (the windmill brake's is 8.6, DESCENT_SLOPE). Measured up to mu 0.1 only: held
+ * there until the axial curve passes it.
+ */
+const EDGE_DESCENT_SLOPE = 7;
+const EDGE_DESCENT_MU_MAX = 0.1;
 /** Hover induced velocity v_h = sqrt(T / 2 rho A) of a 5-inch prop at rpmAt = 1 (m/s). It goes with rpm:
  * thrust ~ density x rpm², so the density cancels. */
 const INDUCED_VEL = Math.sqrt(REF_MOTOR_THRUST / (2 * 1.225 * Math.PI * 0.0635 ** 2));
@@ -539,14 +545,15 @@ export class Quad {
 
   /** Thrust factor from air flowing through the prop disc along its axis, for a prop at the given
    * rpm: climbing / fast flight lowers it (climbThrust; past ~0.29 the prop windmills and drags);
-   * descending into its own wake see descentThrust (its vortex
-   * ring loss fades with the airspeed across the disc, vEdge: VORTEX_RING_EDGE). */
+   * descending into its own wake see descentThrust, and with airspeed across the disc (vEdge) out of
+   * the wake see EDGE_DESCENT_SLOPE. */
   private inflowFactor(vAxial: number, rpm: number, vEdge = 0): number {
     if (vAxial < 0) {
-      const f = descentThrust(-vAxial / Math.max(TIP_SPEED * rpm, 1e-6));
-      if (f >= 1) return f;
-      const ring = clamp(1 - vEdge / Math.max(VORTEX_RING_EDGE * INDUCED_VEL * rpm, 1e-6), 0, 1);
-      return 1 - ring * (1 - f);
+      const mu = -vAxial / Math.max(TIP_SPEED * rpm, 1e-6);
+      const axial = descentThrust(mu);
+      const clean = Math.max(axial, 1 + EDGE_DESCENT_SLOPE * Math.min(mu, EDGE_DESCENT_MU_MAX));
+      const out = Math.min(1, vEdge / Math.max(INDUCED_VEL * rpm, 1e-6));
+      return axial + out * out * (clean - axial);
     }
     return climbThrust(vAxial, rpm);
   }

@@ -48,17 +48,18 @@ const MIN_DIVE_TILT = (35 * Math.PI) / 180;
 
 /**
  * Deceleration to plan with on a stretch of the given slope (tangent's y). Braking means pitching
- * back, and the airflow on the belly then lifts the quad (about half its weight at 20 m/s), so going
+ * back, and the airflow on the belly then lifts the quad (about half its weight at 20 m/s) and the props
+ * gain thrust sinking through clean air (EDGE_DESCENT_SLOPE in quad.ts), so going
  * down while braking hard is not possible even at minimum throttle. Descending, brake gently (and
  * so earlier, before the drop); level or climbing, the lift even helps.
  */
 function descentDecel(decel: number, slope: number): number {
-  return decel * Math.max(0.3, Math.min(1, 1 + 4 * slope));
+  return decel * Math.max(0.2, Math.min(1, 1 + 5 * slope));
 }
 /** Time constant of the thrust direction at the autopilot's minimum thrust (s); none from half a g up. */
 const FLOOR_SMOOTHING = 0.12;
 /** How far ahead a coming descent already limits the planned braking (m). */
-const SLOPE_LOOKAHEAD = 20;
+const SLOPE_LOOKAHEAD = 24;
 /** Entry curve control points, as fractions of the start-to-join distance (see buildEntry). */
 const ENTRY_LEAVE = 0.3;
 const ENTRY_ALIGN = 0.4;
