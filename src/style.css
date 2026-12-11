@@ -72,8 +72,12 @@ body {
   margin: 16px 0 6px;
   color: #9ab;
 }
+.panel a {
+  color: #4fd1ff;
+}
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   border-bottom: 1px solid #2c3442;
   margin-bottom: 10px;
@@ -99,6 +103,20 @@ body {
   min-height: 0;
   padding-right: 6px;
   scrollbar-gutter: stable;
+}
+.licenses {
+  max-height: 320px;
+  overflow-y: auto;
+  margin: 10px 0;
+  padding: 10px 12px;
+  background: #0f131a;
+  border: 1px solid #2c3442;
+  border-radius: 6px;
+  color: #ccd;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .row {
   display: flex;

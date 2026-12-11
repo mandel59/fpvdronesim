@@ -214,6 +214,8 @@ export class SettingsUI {
   private detect: Detect | null = null;
   private calibrating = false;
   private statusEl!: HTMLElement;
+  private licensesEl!: HTMLElement;
+  private licensesLoaded = false;
   private rateCanvas!: HTMLCanvasElement;
   /** latest hover measurement as mixer throttle (independent of the TX/FC settings), provided by the app */
   hoverMeasurement: () => { mixer: number; live: boolean } | null = () => null;
@@ -354,6 +356,7 @@ export class SettingsUI {
       ['映像', this.buildVideo()],
       ['画面表示', this.buildOsd()],
       ['ヘルプ', this.buildHelp()],
+      ['アプリ情報', this.buildAbout()],
     ];
     const bar = el('div', { className: 'tabs' });
     const body = el('div', { className: 'tabbody' });
@@ -365,6 +368,7 @@ export class SettingsUI {
         page.classList.remove('hidden');
         body.scrollTop = 0;
         if (name === 'レート') this.drawRates();
+        if (name === 'アプリ情報') void this.loadLicenses();
       });
       if (i === 0) b.classList.add('active');
       else page.classList.add('hidden');
@@ -1232,6 +1236,40 @@ export class SettingsUI {
       this.slider('突風', 0, 2, 0.05, () => w.gust, (v) => (w.gust = v), (v) => (v === 0 ? 'なし' : `×${v.toFixed(2)}`), () => this.D.wind.gust),
       el('p', { className: 'hint', textContent: '平均風速に対する風の揺らぎの大きさです。建物の風下では特に強くなります。' }),
     ];
+  }
+
+  private buildAbout(): HTMLElement {
+    this.licensesEl = el('pre', { className: 'licenses' });
+    return el('div', {}, [
+      el('h3', { textContent: '開発者' }),
+      el('p', { textContent: 'Ryusei Yamaguchi (mandel59)' }),
+      el('h3', { textContent: '開発リポジトリ' }),
+      el('a', {
+        href: 'https://github.com/mandel59/fpvdronesim',
+        target: '_blank',
+        rel: 'noopener noreferrer',
+        textContent: 'mandel59/fpvdronesim',
+      }),
+      el('h3', { textContent: 'ライセンス' }),
+      el('p', { textContent: 'このアプリのコードは MIT-0 です。3D 描画に three.js（MIT License）を使用しています。' }),
+      this.licensesEl,
+    ]);
+  }
+
+  /** Fills in the licenses of the bundled packages when the tab is opened (again after a failure). */
+  private async loadLicenses(): Promise<void> {
+    if (this.licensesLoaded) return;
+    this.licensesEl.textContent = '読み込み中…';
+    try {
+      // written by the build, made up by the dev server (see vite.config.ts); were it missing, the
+      // deployed site would answer with index.html
+      const res = await fetch('./third-party-licenses.txt');
+      if (!res.ok || !res.headers.get('Content-Type')?.startsWith('text/plain')) throw new Error('no license file');
+      this.licensesEl.textContent = await res.text();
+      this.licensesLoaded = true;
+    } catch {
+      this.licensesEl.textContent = '使用ライブラリのライセンスを読み込めませんでした。';
+    }
   }
 
   private buildHelp(): HTMLElement {
