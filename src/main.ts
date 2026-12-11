@@ -353,7 +353,9 @@ function stepPhysics(dt: number): void {
     // turtle: stick direction in the body frame (right = +x, forward = -z)
     quad.turtle = turtleOn ? { x: input.sticks.roll, z: -input.sticks.pitch } : null;
     prevPos.copy(quad.pos);
+    const faults = quad.faults;
     quad.step(h, throttle, rateSp, world.collision);
+    if (quad.faults !== faults) console.warn('physics step was not finite: stopped the quad', quad.pos.toArray());
     simTime += h;
     acc -= h;
     if (!quad.crashed) {

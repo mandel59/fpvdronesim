@@ -471,6 +471,15 @@ export class WindModel {
     return this.speed > 0;
   }
 
+  /** Starts the gusts afresh (they build on their last values); the wind itself stays as set. */
+  reset(): void {
+    this.n.fill(0);
+    this.mean.set(0, 0, 0);
+    this.gust.set(0, 0, 0);
+    this.total.set(0, 0, 0);
+    this.sigma = 0;
+  }
+
   /** Mean wind at a point (out, m/s); returns the gust sd there (m/s). */
   meanAt(p: Vector3, out: Vector3): number {
     if (this.speed <= 0) {

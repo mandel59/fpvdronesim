@@ -1,8 +1,10 @@
 import { Quaternion, Vector3 } from 'three';
-import { describe, expect, it } from 'vitest';
-import { climbThrust, descentThrust, G, Quad, speedForTilt, torqueFactor } from '../src/quad';
+import { describe, expect, it, vi } from 'vitest';
+import { MotorAudio } from '../src/audio';
+import { boxCollider, CollisionWorld } from '../src/collision';
+import { climbThrust, descentThrust, G, Quad, speedForTilt, torqueFactor, type QuadConfig } from '../src/quad';
 import { demoCruiseSpeed } from '../src/demo';
-import { drydenScales, type WindModel } from '../src/wind';
+import { drydenScales, WindModel } from '../src/wind';
 import { seededRng } from '../src/rng';
 
 const finite = (q: Quad) =>
@@ -428,5 +430,128 @@ describe('motors that can drive the props (#010)', () => {
     const q = new Quad({ mass: 0.65, twr: 7 });
     expect((q.motorKv * 60) / (2 * Math.PI)).toBeCloseTo(2400, 6);
     expect(q.motorResistance).toBeCloseTo(0.07, 9);
+  });
+});
+
+describe('hitting a wall (#011)', () => {
+  /** A light wind with gusts, which build on their last values (uniformWind has none). */
+  function gusty(seed = 1): WindModel {
+    const w = new WindModel();
+    w.speed = 2.5;
+    w.random = seededRng(seed);
+    return w;
+  }
+
+  /** A quad thrown at a building in a random attitude, flown as the app does for 3 s. */
+  function crash(speed: number, seed: number, cfg: Partial<QuadConfig> = {}) {
+    const rnd = seededRng(seed);
+    const q = new Quad({ turbulence: 0.5, battery: true, ...cfg });
+    q.wind = gusty(seed + 1);
+    q.random = seededRng(seed + 2);
+    const world = new CollisionWorld();
+    world.add(boxCollider(new Vector3(0, 5, -5), new Vector3(20, 5, 5)));
+    q.reset(new Vector3(0, 1.5 + rnd() * 3, 0.4), 0);
+    const a = (rnd() - 0.5) * 1.6;
+    q.vel.set(Math.sin(a), (rnd() - 0.5) * 0.6, -Math.cos(a)).normalize().multiplyScalar(speed);
+    q.q.set(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).normalize();
+    q.w.set((rnd() - 0.5) * 20, (rnd() - 0.5) * 20, (rnd() - 0.5) * 20);
+    q.motor.fill(0.4);
+    q.armed = true;
+    let spin = 0, v = 0;
+    for (let i = 0; i < 3000; i++) {
+      if (i % 17 === 0) world.broadphase(q.pos, 3 + q.vel.length() * 0.034);
+      q.step(0.001, 0.5, new Vector3(), world);
+      spin = Math.max(spin, q.w.length());
+      v = Math.max(v, q.vel.length());
+    }
+    return { q, spin, v };
+  }
+
+  it('a free spin neither grows nor fades by itself, however fast', () => {
+    for (const wy of [20, 100, 300, 2000]) {
+      const q = new Quad({ turbulence: 0, battery: false, dragScale: 0 });
+      q.reset(new Vector3(0, 100, 0), 0);
+      q.angularDamping = 0;
+      q.w.set(10, wy, 0);
+      for (let i = 0; i < 1000; i++) q.step(0.001, 0, new Vector3(), null);
+      expect(Math.hypot(q.w.x, q.w.z), `yaw ${wy} rad/s`).toBeCloseTo(10, 6);
+      expect(q.w.y).toBeCloseTo(wy, 6);
+    }
+  });
+
+  it('wobbles at the rate and in the direction of a torque-free body', () => {
+    // against the equations of motion in very small steps
+    const q = new Quad({ turbulence: 0, battery: false, dragScale: 0 });
+    q.reset(new Vector3(0, 100, 0), 0);
+    q.angularDamping = 0;
+    q.w.set(10, 50, 4);
+    const I = q.inertia, w = q.w.clone(), n = 200;
+    for (let i = 0; i < 20 * n; i++) {
+      const g = new Vector3().crossVectors(w, new Vector3(I.x * w.x, I.y * w.y, I.z * w.z));
+      w.set(w.x - (g.x / I.x) * (0.001 / n), w.y - (g.y / I.y) * (0.001 / n), w.z - (g.z / I.z) * (0.001 / n));
+    }
+    for (let i = 0; i < 20; i++) q.step(0.001, 0, new Vector3(), null);
+    expect(q.w.distanceTo(w)).toBeLessThan(0.02);
+  });
+
+  it('stays finite and gains no speed or spin from a crash at top speed', () => {
+    for (const cfg of [{}, { crash: false }, { mass: 1.5, twr: 14 }, { mass: 0.25 }]) {
+      for (let k = 0; k < 60; k++) {
+        const r = crash(38, 1000 + k * 7, cfg);
+        const label = `${JSON.stringify(cfg)} seed ${1000 + k * 7}`;
+        expect(r.spin, label).toBeLessThan(600); // 38 m/s at an arm's length: ~470 rad/s
+        expect(r.v, label).toBeLessThan(55); // a 14:1 quad without crashes flies on under power
+        expect(r.q.faults, label).toBe(0);
+      }
+    }
+  });
+
+  it('reset gets rid of NaN wherever it was, wind included', () => {
+    const q = new Quad({ turbulence: 0.5, battery: true });
+    q.wind = gusty();
+    const world = new CollisionWorld(), sp = new Vector3();
+    const start = new Vector3(0, 0.04, 0);
+    for (const v of [q.pos, q.vel, q.w, q.windVel, q.wind.mean, q.wind.gust, q.wind.total]) v.set(NaN, NaN, NaN);
+    q.q.set(NaN, NaN, NaN, NaN);
+    q.motor.fill(NaN);
+    q.battery.usedAh = NaN;
+    for (let i = 0; i < 100; i++) {
+      q.wind.update(q.pos, NaN, 0.001); // gets into the gusts' memory
+      q.step(0.001, 0, sp, world);
+    }
+    q.reset(start, 0);
+    const before = q.faults;
+    for (let i = 0; i < 1000; i++) q.step(0.001, 0, sp, world);
+    expect(q.faults).toBe(before);
+    expect(q.pos.distanceTo(start)).toBeLessThan(0.05);
+    expect(q.vel.length()).toBeLessThan(0.05);
+    expect(Number.isFinite(q.wind.total.length() + q.battery.voltage + q.battery.current)).toBe(true);
+  });
+
+  it('drops a step that is not finite and stops there, crashed', () => {
+    const q = new Quad({ turbulence: 0.5, battery: true });
+    q.wind = gusty();
+    q.reset(new Vector3(0, 20, 0), 0);
+    q.armed = true;
+    for (let i = 0; i < 500; i++) q.step(0.001, 0.4, new Vector3(), null);
+    const pos = q.pos.clone(), used = q.battery.usedAh;
+    q.step(0.001, 0.4, new Vector3(NaN, 0, 0), null);
+    expect(q.faults).toBe(1);
+    expect(q.crashed && !q.armed).toBe(true);
+    expect(q.pos.distanceTo(pos)).toBe(0);
+    expect(q.battery.usedAh).toBe(used);
+    for (let i = 0; i < 500; i++) q.step(0.001, 0, new Vector3(), null);
+    expect(q.faults).toBe(1);
+    expect(q.pos.y).toBeLessThan(pos.y - 0.5); // falls on from there
+  });
+
+  it('the sound ignores NaN instead of throwing', () => {
+    vi.stubGlobal('window', { addEventListener: () => {} });
+    const audio = new MotorAudio();
+    vi.unstubAllGlobals();
+    const p = { rpm: [0, 0, 0, 0], speed: 0, distance: 0, radialVelocity: 0, volume: 1, active: true };
+    for (const bad of [{ rpm: [0, NaN, 0, 0] }, { speed: Infinity }, { distance: NaN }, { radialVelocity: NaN }]) {
+      expect(() => audio.apply({ ...p, ...bad }, 0)).not.toThrow();
+    }
   });
 });

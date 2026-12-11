@@ -248,6 +248,14 @@ export class Battery {
     this.vFiltered = this.voltage;
   }
 
+  /** Unloaded, with the given charge drawn. */
+  rest(usedAh: number): void {
+    this.usedAh = usedAh;
+    this.current = 0;
+    this.voltage = this.cells * this.cellOcv();
+    this.vFiltered = this.voltage;
+  }
+
   /** State of charge; negative once more than the rated capacity has been drawn. */
   get soc(): number {
     return 1 - this.usedAh / this.capacityAh;
@@ -343,6 +351,10 @@ const _vp = new Vector3();
 const _vt = new Vector3();
 const _rxn = new Vector3();
 const _dq = new Quaternion();
+/** where the quad was at the start of the step, to go back to (see recover) */
+const _pos0 = new Vector3();
+const _q0 = new Quaternion();
+let _usedAh0 = 0;
 const _axis = new Vector3();
 const _bodyUp = new Vector3();
 const _vAxial = [0, 0, 0, 0];
@@ -356,6 +368,7 @@ export class Quad {
   // ---- parameters
   mass = 0.65;
   arm = 0.08;
+  /** Moments of inertia (kg·m²). Pitch (x) and roll (z) are equal: precess() relies on it. */
   inertia = new Vector3(0.0028, 0.005, 0.0028);
   twr = 7;
   motorTau = 0.02;
@@ -420,6 +433,8 @@ export class Quad {
   crashed = false;
   grounded = false;
   lastImpact = 0;
+  /** steps thrown away because the result was not finite (see recover); stays 0 unless there is a bug */
+  faults = 0;
   battery = new Battery();
 
   private motors: Motor[] = [];
@@ -591,17 +606,72 @@ export class Quad {
     this.q.setFromAxisAngle(_axis.set(0, 1, 0), yaw);
     this.w.set(0, 0, 0);
     this.motor.fill(0);
+    this.armed = false;
+    this.crashed = false;
+    this.turtle = null;
+    this.clearMemory();
+    this.battery.reset();
+  }
+
+  /**
+   * Clears everything a step takes over from the one before, other than the motion itself, the motors
+   * and the battery: the FC's filters, the noise, the air around the quad and the wind's gusts. A NaN
+   * left in any of them would come back with the next step (#011).
+   */
+  private clearMemory(): void {
     this.thrust.fill(0);
+    this.torque.fill(0);
     this.integ.set(0, 0, 0);
     this.spFilt.set(0, 0, 0);
     this.spPrev.set(0, 0, 0);
     this.noise.set(0, 0, 0);
-    this.armed = false;
-    this.crashed = false;
+    this.wakeNoise.fill(0);
+    this.windVel.set(0, 0, 0);
+    this.wind?.reset();
+    this.airDensity = airDensityRatio(this.elevation + this.pos.y);
     this.grounded = false;
     this.lastImpact = 0;
-    this.turtle = null;
-    this.battery.reset();
+  }
+
+  /** Every state the next step starts from is a finite number. */
+  private isFinite(): boolean {
+    const { pos, vel, q, w, windVel, motor, battery } = this;
+    return Number.isFinite(
+      pos.x + pos.y + pos.z + vel.x + vel.y + vel.z + q.x + q.y + q.z + q.w + w.x + w.y + w.z +
+        windVel.x + windVel.y + windVel.z + motor[0] + motor[1] + motor[2] + motor[3] + battery.usedAh + battery.voltage,
+    );
+  }
+
+  /**
+   * Safety net: a step came out as NaN or infinity. Drops it and stops the quad where it was before,
+   * crashed (if crashes are on), so that the pilot sees it and can reset or flip it over.
+   */
+  private recover(): void {
+    this.faults++;
+    this.pos.copy(_pos0);
+    this.q.copy(_q0);
+    this.vel.set(0, 0, 0);
+    this.w.set(0, 0, 0);
+    this.motor.fill(0);
+    this.clearMemory();
+    this.battery.rest(_usedAh0);
+    if (this.crashEnabled) {
+      this.crashed = true;
+      this.armed = false;
+    }
+  }
+
+  /**
+   * Turns the spin as a body does with no torque on it: dω/dt = -I⁻¹ (ω x I ω). With equal pitch and
+   * roll inertia the yaw rate stays and the (x, z) part goes round at (Iy - Ix) / Ix ωy, so this is
+   * exact at any speed. Taking the term at the start of the step instead adds energy every time: the
+   * wobble of a crashed quad grew by e^(dt/2 (that rate)² t) until the numbers overflowed (#011).
+   */
+  private precess(dt: number): void {
+    const { inertia: I, w } = this;
+    const angle = ((I.y - I.x) / I.x) * w.y * dt;
+    const c = Math.cos(angle), s = Math.sin(angle);
+    w.set(c * w.x + s * w.z, w.y, c * w.z - s * w.x);
   }
 
   /** World "up" vector expressed in the body frame. */
@@ -616,6 +686,14 @@ export class Quad {
    * @param rateSp body-frame angular rate setpoint (rad/s)
    */
   step(dt: number, throttle: number, rateSp: Vector3, world: CollisionWorld | null): void {
+    _pos0.copy(this.pos);
+    _q0.copy(this.q);
+    _usedAh0 = this.battery.usedAh;
+    this.advance(dt, throttle, rateSp, world);
+    if (!this.isFinite()) this.recover();
+  }
+
+  private advance(dt: number, throttle: number, rateSp: Vector3, world: CollisionWorld | null): void {
     const I = this.inertia;
     const active = this.armed && !this.crashed;
     this.airDensity = airDensityRatio(this.elevation + this.pos.y);
@@ -795,8 +873,7 @@ export class Quad {
     this.vel.addScaledVector(_fw, dt / this.mass);
     this.pos.addScaledVector(this.vel, dt);
 
-    _iw.set(I.x * this.w.x, I.y * this.w.y, I.z * this.w.z);
-    _tau.sub(_tmp.crossVectors(this.w, _iw));
+    this.precess(dt);
     this.w.x += (_tau.x / I.x) * dt;
     this.w.y += (_tau.y / I.y) * dt;
     this.w.z += (_tau.z / I.z) * dt;

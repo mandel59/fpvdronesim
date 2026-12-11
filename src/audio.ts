@@ -180,6 +180,8 @@ export class MotorAudio {
 
   /** Set every parameter for input p at context time t (smoothed). */
   apply(p: MotorAudioInput, t: number): void {
+    // audio parameters throw on NaN, which would take the rest of the frame (the OSD) down with them
+    if (![...p.rpm, p.speed, p.distance, p.radialVelocity, p.volume].every(Number.isFinite)) return;
     const tc = 0.015;
     const doppler = 343 / (343 + Math.max(-150, Math.min(150, p.radialVelocity)));
     this.air.gain.setTargetAtTime(distanceGain(p.distance), t, 0.05);
@@ -225,7 +227,7 @@ export class MotorAudio {
   /** Short thump/crunch; strength in m/s of impact speed, heard from the given distance. */
   impact(strength: number, distance: number): void {
     const ctx = this.ctx;
-    if (!(ctx instanceof AudioContext) || ctx.state !== 'running' || strength < 1) return;
+    if (!(ctx instanceof AudioContext) || ctx.state !== 'running' || strength < 1 || !Number.isFinite(strength + distance)) return;
     const t = ctx.currentTime;
     const amp = 0.8 * Math.min(1, strength / 12) * distanceGain(distance);
     const src = ctx.createBufferSource();
