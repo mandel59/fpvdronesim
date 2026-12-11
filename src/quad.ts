@@ -351,10 +351,7 @@ const _vp = new Vector3();
 const _vt = new Vector3();
 const _rxn = new Vector3();
 const _dq = new Quaternion();
-/** where the quad was at the start of the step, to go back to (see recover) */
-const _pos0 = new Vector3();
-const _q0 = new Quaternion();
-let _usedAh0 = 0;
+const _rate = new Vector3();
 const _axis = new Vector3();
 const _bodyUp = new Vector3();
 const _vAxial = [0, 0, 0, 0];
@@ -433,8 +430,10 @@ export class Quad {
   crashed = false;
   grounded = false;
   lastImpact = 0;
-  /** steps thrown away because the result was not finite (see recover); stays 0 unless there is a bug */
+  /** steps and commands thrown away because they were not finite; stays 0 unless there is a bug */
   faults = 0;
+  /** the last state known to be finite, to go back to (see recover) */
+  private good = { pos: new Vector3(), q: new Quaternion(), usedAh: 0 };
   battery = new Battery();
 
   private motors: Motor[] = [];
@@ -611,6 +610,7 @@ export class Quad {
     this.turtle = null;
     this.clearMemory();
     this.battery.reset();
+    if (this.isFinite()) this.saveGood();
   }
 
   /**
@@ -633,28 +633,38 @@ export class Quad {
     this.lastImpact = 0;
   }
 
-  /** Every state the next step starts from is a finite number. */
+  /**
+   * Everything the next step takes over from this one is a finite number: also what does not show in the
+   * motion yet, like the FC's filters while disarmed.
+   */
   private isFinite(): boolean {
-    const { pos, vel, q, w, windVel, motor, battery } = this;
-    return Number.isFinite(
-      pos.x + pos.y + pos.z + vel.x + vel.y + vel.z + q.x + q.y + q.z + q.w + w.x + w.y + w.z +
-        windVel.x + windVel.y + windVel.z + motor[0] + motor[1] + motor[2] + motor[3] + battery.usedAh + battery.voltage,
-    );
+    const { q, battery: b, motor: m, wakeNoise: n } = this;
+    let sum = q.x + q.y + q.z + q.w + b.usedAh + b.voltage + b.vFiltered;
+    for (let i = 0; i < 4; i++) sum += m[i] + n[i];
+    sum += total(this.pos) + total(this.vel) + total(this.w) + total(this.windVel);
+    sum += total(this.spFilt) + total(this.spPrev) + total(this.integ) + total(this.noise);
+    return Number.isFinite(sum);
+  }
+
+  private saveGood(): void {
+    this.good.pos.copy(this.pos);
+    this.good.q.copy(this.q);
+    this.good.usedAh = this.battery.usedAh;
   }
 
   /**
-   * Safety net: a step came out as NaN or infinity. Drops it and stops the quad where it was before,
-   * crashed (if crashes are on), so that the pilot sees it and can reset or flip it over.
+   * Safety net: the state is NaN or infinite, from a step or put in from outside. Stops the quad where it
+   * last was finite, crashed (if crashes are on), so that the pilot sees it and can reset or flip it over.
    */
   private recover(): void {
     this.faults++;
-    this.pos.copy(_pos0);
-    this.q.copy(_q0);
+    this.pos.copy(this.good.pos);
+    this.q.copy(this.good.q);
     this.vel.set(0, 0, 0);
     this.w.set(0, 0, 0);
     this.motor.fill(0);
     this.clearMemory();
-    this.battery.rest(_usedAh0);
+    this.battery.rest(this.good.usedAh);
     if (this.crashEnabled) {
       this.crashed = true;
       this.armed = false;
@@ -686,9 +696,17 @@ export class Quad {
    * @param rateSp body-frame angular rate setpoint (rad/s)
    */
   step(dt: number, throttle: number, rateSp: Vector3, world: CollisionWorld | null): void {
-    _pos0.copy(this.pos);
-    _q0.copy(this.q);
-    _usedAh0 = this.battery.usedAh;
+    if (!this.isFinite()) {
+      this.recover();
+      return;
+    }
+    this.saveGood();
+    // a command that is not a number is as good as none: kept out of the FC's filters, where it would stay
+    if (!Number.isFinite(throttle + total(rateSp))) {
+      this.faults++;
+      throttle = 0;
+      rateSp = _rate.set(0, 0, 0);
+    }
     this.advance(dt, throttle, rateSp, world);
     if (!this.isFinite()) this.recover();
   }
@@ -1022,6 +1040,11 @@ export class Quad {
       this.lastImpact = Math.max(this.lastImpact, 1.5 * bite); // audible tick / rumble
     }
   }
+}
+
+/** Sum of the components: not finite if one of them is not. */
+function total(v: Vector3): number {
+  return v.x + v.y + v.z;
 }
 
 function clamp(v: number, lo: number, hi: number): number {

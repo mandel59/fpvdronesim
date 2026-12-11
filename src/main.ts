@@ -355,7 +355,7 @@ function stepPhysics(dt: number): void {
     prevPos.copy(quad.pos);
     const faults = quad.faults;
     quad.step(h, throttle, rateSp, world.collision);
-    if (quad.faults !== faults) console.warn('physics step was not finite: stopped the quad', quad.pos.toArray());
+    if (quad.faults !== faults) console.warn('physics: state or command was not finite, dropped', { throttle, rateSp: rateSp.toArray(), pos: quad.pos.toArray() });
     simTime += h;
     acc -= h;
     if (!quad.crashed) {

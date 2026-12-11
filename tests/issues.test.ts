@@ -528,14 +528,21 @@ describe('hitting a wall (#011)', () => {
     expect(Number.isFinite(q.wind.total.length() + q.battery.voltage + q.battery.current)).toBe(true);
   });
 
-  it('drops a step that is not finite and stops there, crashed', () => {
+  /** Armed and hovering about 20 m up, in gusts. */
+  function hovering(): Quad {
     const q = new Quad({ turbulence: 0.5, battery: true });
     q.wind = gusty();
     q.reset(new Vector3(0, 20, 0), 0);
     q.armed = true;
     for (let i = 0; i < 500; i++) q.step(0.001, 0.4, new Vector3(), null);
+    return q;
+  }
+
+  it('drops a step that is not finite and stops there, crashed', () => {
+    const q = hovering();
     const pos = q.pos.clone(), used = q.battery.usedAh;
-    q.step(0.001, 0.4, new Vector3(NaN, 0, 0), null);
+    q.vel.set(1e200, 0, 0); // finite, but its drag overflows
+    q.step(0.001, 0.4, new Vector3(), null);
     expect(q.faults).toBe(1);
     expect(q.crashed && !q.armed).toBe(true);
     expect(q.pos.distanceTo(pos)).toBe(0);
@@ -543,6 +550,68 @@ describe('hitting a wall (#011)', () => {
     for (let i = 0; i < 500; i++) q.step(0.001, 0, new Vector3(), null);
     expect(q.faults).toBe(1);
     expect(q.pos.y).toBeLessThan(pos.y - 0.5); // falls on from there
+  });
+
+  it('gets back from a NaN put into any of its state, once, without a reset', () => {
+    const spoil: [string, (q: Quad) => void][] = [
+      ['position', (q) => (q.pos.x = NaN)],
+      ['velocity', (q) => (q.vel.y = NaN)],
+      ['attitude', (q) => q.q.set(NaN, 0, 0, 1)],
+      ['spin', (q) => (q.w.z = Infinity)],
+      ['motor', (q) => (q.motor[2] = NaN)],
+      ['charge', (q) => (q.battery.usedAh = NaN)],
+      ['filtered voltage', (q) => (q.battery.vFiltered = NaN)],
+      ['air', (q) => (q.windVel.x = NaN)],
+      ['gusts', (q) => q.wind!.update(q.pos, NaN, 0.001)],
+    ];
+    for (const [name, put] of spoil) {
+      for (const flown of [true, false]) {
+        const label = `${name}, ${flown ? 'in flight' : 'right after a reset'}`;
+        const q = hovering();
+        if (!flown) q.reset(new Vector3(0, 20, 0), 0);
+        const pos = q.pos.clone(), used = q.battery.usedAh;
+        put(q);
+        for (let i = 0; i < 1000; i++) q.step(0.001, 0, new Vector3(), null);
+        expect(q.faults, label).toBe(1);
+        expect(finite(q), label).toBe(true);
+        expect(Math.hypot(q.pos.x - pos.x, q.pos.z - pos.z), label).toBeLessThan(3); // drifts with the wind
+        expect(q.pos.y, label).toBeLessThan(pos.y - 1);
+        expect(q.battery.usedAh, label).toBeGreaterThanOrEqual(used);
+      }
+    }
+  });
+
+  it('each quad goes back to its own last good state', () => {
+    const a = hovering(), b = new Quad({ turbulence: 0, battery: false });
+    b.reset(new Vector3(50, 5, 0), 0);
+    b.step(0.001, 0, new Vector3(), null);
+    const y = a.pos.y;
+    a.pos.x = NaN;
+    a.step(0.001, 0, new Vector3(), null);
+    expect(a.pos.x).toBeLessThan(5);
+    expect(a.pos.y).toBeCloseTo(y, 1);
+  });
+
+  it('ignores a command that is not finite, armed or not', () => {
+    for (const [thr, rate] of [[0, NaN], [0, Infinity], [NaN, 0]]) {
+      // disarmed: nothing of it may be left when arming later
+      const q = new Quad({ turbulence: 0.5, battery: true });
+      q.wind = gusty();
+      q.reset(new Vector3(0, 20, 0), 0);
+      q.step(0.001, thr, new Vector3(rate, 0, 0), null);
+      for (let i = 0; i < 1000; i++) q.step(0.001, 0, new Vector3(), null);
+      q.armed = true;
+      for (let i = 0; i < 100; i++) q.step(0.001, 0.3, new Vector3(), null);
+      expect(q.crashed, `disarmed, ${thr} ${rate}`).toBe(false);
+      expect(q.armed && finite(q)).toBe(true);
+      expect(q.faults).toBe(1); // counted once, for the warning
+      // in flight: carries on
+      const f = hovering();
+      f.step(0.001, thr, new Vector3(rate, 0, 0), null);
+      for (let i = 0; i < 100; i++) f.step(0.001, 0.4, new Vector3(), null);
+      expect(f.crashed, `armed, ${thr} ${rate}`).toBe(false);
+      expect(f.armed && finite(f) && f.w.length() < 3).toBe(true);
+    }
   });
 
   it('the sound ignores NaN instead of throwing', () => {
