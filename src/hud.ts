@@ -91,9 +91,11 @@ export class Hud {
     g.strokeStyle = 'rgba(0,0,0,0.85)';
     // round joins: the default miter join pokes sharp spikes out of letters like M, V, A
     g.lineJoin = 'round';
-    g.strokeText(s, x, y);
+    // Keep long centred notices inside narrow browser panes.
+    const maxWidth = this.canvas.width - 24 * this.scale;
+    g.strokeText(s, x, y, maxWidth);
     g.fillStyle = color;
-    g.fillText(s, x, y);
+    g.fillText(s, x, y, maxWidth);
   }
 
   /** Two gimbal boxes: left = throttle (vertical) / yaw, right = pitch / roll. */

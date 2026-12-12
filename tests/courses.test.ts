@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { COURSES, courseById, DEFAULT_COURSE_ID } from '../src/courses';
 import { BestLaps, type KeyValueStore } from '../src/records';
-import { Vector3 } from 'three';
+import { Group, Raycaster, Vector3 } from 'three';
 import { CollisionWorld } from '../src/collision';
 import { addSceneryColliders, sceneryItems } from '../src/scenery';
-import { buildGates, courseStart, gateParts, GATE_SIZES, recordKey } from '../src/track';
+import { BAR, buildGates, courseStart, gateParts, gateToWorld, GATE_SIZES, recordKey } from '../src/track';
+import { addGateFrames } from '../src/world';
 
 class MemoryStore implements KeyValueStore {
   data = new Map<string, string>();
@@ -69,30 +70,54 @@ describe('courses', () => {
   });
 
   it('keeps a best lap per gate size (the original size under the plain course id)', () => {
-    expect(recordKey(courseById('meadow'), 1.8)).toBe('meadow');
-    expect(recordKey(courseById('meadow'), 2.4)).toBe('meadow@2.4');
+    expect(recordKey({ id: 'meadow' }, 1.8)).toBe('meadow');
+    expect(recordKey({ id: 'meadow' }, 2.4)).toBe('meadow@2.4');
     expect(recordKey(courseById('factory'), 1.5)).not.toBe(recordKey(courseById('factory'), 3));
   });
 
   it('starts fresh records on a revised layout and keeps the old ones (#009)', () => {
-    const canyon = courseById('canyon');
-    expect(canyon.layout).toBe(2);
-    expect(recordKey(canyon, 1.8)).toBe('canyon#2');
-    expect(recordKey(canyon, 2.4)).toBe('canyon#2@2.4');
-    // a browser that flew the old canyon (and the meadow)
     const store = new MemoryStore();
-    store.data.set('fpvdronesim.bestLaps', JSON.stringify({ canyon: 21, 'canyon@2.4': 20, meadow: 25, 'meadow@2.4': 22 }));
+    const old: Record<string, number> = { canyon: 21, 'canyon@2.4': 20 };
+    for (const [key, t] of [['meadow', 25], ['factory', 29], ['canyon#2', 28]] as const) {
+      old[key] = t;
+      old[key + '@2.4'] = t - 1;
+    }
+    store.setItem('fpvdronesim.bestLaps', JSON.stringify(old));
     const laps = new BestLaps(store);
-    expect(laps.get(recordKey(canyon, 2.4))).toBe(Infinity);
-    expect(laps.get(recordKey(canyon, 1.8))).toBe(Infinity);
-    expect(laps.submit(recordKey(canyon, 2.4), 31.5)).toBe(true); // slower than the old 20 s, still a best
-    const reloaded = new BestLaps(store);
-    expect(reloaded.get(recordKey(canyon, 2.4))).toBe(31.5);
-    expect(reloaded.get(recordKey(canyon, 1.8))).toBe(Infinity);
-    expect(reloaded.get('canyon@2.4')).toBe(20); // the old layout's times are kept
-    expect(reloaded.get('canyon')).toBe(21);
-    expect(reloaded.get(recordKey(courseById('meadow'), 2.4))).toBe(22);
-    expect(reloaded.get(recordKey(courseById('meadow'), 1.8))).toBe(25);
+    for (const course of COURSES) {
+      const id = course.id === 'canyon' ? 'canyon#3' : course.id + '#2';
+      expect(recordKey(course, 1.8)).toBe(id);
+      expect(recordKey(course, 2.4)).toBe(id + '@2.4');
+      expect(laps.get(id + '@2.4')).toBe(Infinity);
+      expect(laps.submit(id + '@2.4', 31.5)).toBe(true);
+      const reloaded = new BestLaps(store);
+      expect(reloaded.get(id + '@2.4')).toBe(31.5);
+      expect(reloaded.get(id)).toBe(Infinity);
+      for (const [key, t] of Object.entries(old)) expect(reloaded.get(key)).toBe(t);
+    }
+  });
+
+  it.each(GATE_SIZES)('draws a single surface on each side of the %s m gate posts', (size) => {
+    const [g] = buildGates(courseById('canyon'), size);
+    const root = new Group();
+    const setTarget = addGateFrames(root, [g]);
+    setTarget(0);
+    for (const side of [-1, 1]) {
+      for (const end of [-1, 1]) {
+        // Sample the guard, gap, tape and bare post away from triangle edges.
+        for (const offset of [.07, .182, .23, .36]) {
+          const x = side * (g.halfW + BAR / 2), y = end * (g.halfH - offset);
+          const center = gateToWorld(g, x, y, 0);
+          for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const origin = gateToWorld(g, x + dx, y, dz);
+            const ray = new Raycaster(origin, center.clone().sub(origin).normalize(), 0, 1);
+            const hits = ray.intersectObject(root);
+            expect(hits).toHaveLength(1);
+            expect(hits[0].distance).toBeCloseTo(1 - BAR / 2, 5);
+          }
+        }
+      }
+    }
   });
 
   it('hangs a gate from above, or stands it on an upper floor', () => {

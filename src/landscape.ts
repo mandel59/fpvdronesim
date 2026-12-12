@@ -1,0 +1,275 @@
+import * as THREE from 'three';
+import type { Course } from './courses';
+import type { SceneryItem } from './scenery';
+import { EARTH_RADIUS, horizonDip, noiseField, QUAY_Z, Terrain } from './terrain';
+import { seededRng } from './rng';
+
+/** R: broad cloud cover and mottling, G: fine detail, B: grit. One tile shared by
+ * sky, ground and sea. No per-pixel noise loops or reflection render targets. */
+function weatherTile() {
+  const size = 256, noise = noiseField(427), rnd = seededRng(701);
+  const pixels = new Uint8Array(size * size * 4);
+  for (let i = 0; i < pixels.length; i += 4) {
+    const x = (i / 4 % size) / size, z = Math.floor(i / 4 / size) / size;
+    let sum = 0;
+    for (let k = 4; k <= 128; k *= 2) sum += noise(x * k, z * k, k) * 2 / k;
+    pixels[i] = sum * 255;
+    pixels[i + 1] = 160 * noise(64 * x, 64 * z, 64) + 95 * rnd();
+    pixels[i + 2] = rnd() * 255;
+    pixels[i + 3] = 255;
+  }
+  const tile = new THREE.DataTexture(pixels, size, size);
+  tile.generateMipmaps = true;
+  tile.magFilter = THREE.LinearFilter;
+  tile.minFilter = THREE.LinearMipmapLinearFilter;
+  tile.wrapS = tile.wrapT = THREE.RepeatWrapping;
+  tile.needsUpdate = true;
+  return tile;
+}
+
+/** A site-scale albedo map. Contact darkening beneath solids keeps them rooted
+ * even with shadow maps disabled. The flight line follows the demo's smooth bends. */
+function siteMap(course: Course, items: SceneryItem[], rocks?: THREE.BufferGeometry) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 1024;
+  const ctx = c.getContext('2d')!;
+  ctx.scale(c.width / 400, c.width / 400);
+  ctx.translate(200, 200);
+  ctx.fillStyle = 'white';
+  ctx.fillRect(-200, -200, 400, 400);
+  const meadow = course.scenery === 'meadow', factory = course.scenery === 'factory';
+  if (meadow) {
+    ctx.fillStyle = '#cad7bd';
+    ctx.fillRect(-165, -132, 326, 240);
+    for (let x = -165; x < 156; x += 12) {
+      ctx.fillStyle = 'rgba(55,115,65,.08)';
+      ctx.fillRect(x, -132, 6, 240);
+    }
+  }
+  for (const item of items) {
+    if (item.y0 > 0 || item.mat === 'post' || item.mat === 'rock') continue;
+    ctx.save();
+    ctx.translate(item.x, item.z);
+    if (item.kind === 'box') ctx.rotate(-item.yaw);
+    for (const r of [3, 1.5, 0.6]) {
+      ctx.fillStyle = r === 3 ? '#592e1814' : '#40242127';
+      if (item.kind === 'box') ctx.fillRect(-item.w / 2 - r, -item.d / 2 - r, item.w + 2 * r, item.d + 2 * r);
+      else {
+        ctx.beginPath();
+        ctx.arc(0, 0, item.r + r, 0, 2 * Math.PI);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+  if (rocks) {
+    // Bake a little occlusion into the sand along the actual cliff feet.
+    const p = rocks.attributes.position, indices = rocks.index!.array;
+    ctx.beginPath();
+    for (let i = 0; i < indices.length; i += 3) {
+      for (let j = 0; j < 3; j++) {
+        const a = indices[i + j], b = indices[i + (j + 1) % 3];
+        if (p.getY(a) > .05 || p.getY(b) > .05) continue;
+        ctx.moveTo(p.getX(a), p.getZ(a));
+        ctx.lineTo(p.getX(b), p.getZ(b));
+      }
+    }
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = '#7836191f';
+    for (const width of [7, 4, 2, 1]) {
+      ctx.lineWidth = width;
+      ctx.stroke();
+    }
+  }
+  const curve = racingLine(course);
+  ctx.beginPath();
+  for (const p of curve.getPoints(360)) ctx.lineTo(p.x, p.z);
+  ctx.closePath();
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = factory ? '#18293618' : '#fffbd135';
+  ctx.lineWidth = 9;
+  ctx.stroke();
+  ctx.strokeStyle = factory ? '#18293617' : meadow ? '#fff5b976' : '#fff4c632';
+  ctx.lineWidth = 5.5;
+  ctx.stroke();
+  const tex = new THREE.CanvasTexture(c);
+  tex.anisotropy = 4;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export function racingLine(course: Course) {
+  return new THREE.CatmullRomCurve3(course.gates.map((g) => new THREE.Vector3(g.x, g.bottom, g.z)), true, 'catmullrom');
+}
+
+// Both shaders use the same spherical background. A ray below the tangent hits
+// the planet at t = h(2R+h) / ((R+h)(-ray.y + sqrt(ray.y² - dip²))).
+// The rationalised near root avoids subtracting two Earth-sized quantities.
+// Keep this outside the perspective depth range so the 2 cm near plane still works.
+const atmosphere = /* glsl */ `
+  uniform float dip, height;
+  uniform vec3 haze, farLand, solar;
+  uniform sampler2D weather;
+  #ifdef HARBOR
+  // The straight working quay gives way to small coves and distant headlands.
+  float shoreline(float x) {
+    float span = abs(x);
+    return ${QUAY_Z.toFixed(1)} + smoothstep(150., 670., span) *
+      (87. + 91.*sin(.008*x) + 24.*cos(.023*x) + 12.*sin(.043*x))
+      + smoothstep(1350., 7500., span) * span * (.18*sin(.0013*x) + .11*cos(.00049*x));
+  }
+  #endif
+  vec3 planet(vec3 ray) {
+    float root = sqrt(max(0., ray.y * ray.y - dip * dip));
+    float r = ${EARTH_RADIUS.toFixed(1)};
+    float t = height * ((2. * r + height) / (r + height)) / max(1e-6, -ray.y + root);
+    vec2 p = cameraPosition.xz + ray.xz * t;
+    vec3 hills = texture2D(weather, p / 21700.).rgb;
+    float mottle = texture2D(weather, p / 6300.).r;
+    vec3 land = farLand * (.28 + .78 * mottle + .48 * hills.r + .24 * hills.g);
+    // Broad lowlands and small channels beyond the detailed terrain.
+    float floodplain = smoothstep(.28, .61, hills.r + .17 * mottle);
+    land *= mix(vec3(.47,.76,.84), vec3(1.26,1.,.87), floodplain);
+    float river = abs(hills.r + .15 * mottle - .47);
+    land = mix(vec3(.048,.18,.25), land, smoothstep(.004,.027, river));
+    #ifdef HARBOR
+      float shore = p.y - shoreline(p.x);
+      land = mix(land, vec3(.046,.21,.29), smoothstep(-20., 70., shore));
+    #endif
+    return mix(land, haze, .32 + .56 * smoothstep(1800., 32000. + 3. * height, t));
+  }
+`;
+
+export function addLandscape(
+  root: THREE.Group,
+  course: Course,
+  items: SceneryItem[],
+  terrain: Terrain,
+  solar: THREE.Vector3,
+  rocks?: THREE.BufferGeometry,
+) {
+  const desert = course.scenery === 'canyon', coast = course.scenery === 'factory';
+  const weather = weatherTile();
+  const uniforms = {
+    weather: { value: weather },
+    solar: { value: solar },
+    height: { value: 0 },
+    dip: { value: 0 },
+    haze: { value: new THREE.Color(desert ? 0xffd6af : 0xc3e0f4) },
+    farLand: { value: new THREE.Color(desert ? 0xc4815d : 0x59735f) },
+    zenith: { value: new THREE.Color(desert ? 0x3878ac : coast ? 0x236798 : 0x246cc0) },
+    time: { value: 0 },
+  };
+  const defines = coast ? { HARBOR: 1 } : {};
+  const sky = new THREE.Mesh(
+    new THREE.BoxGeometry(2, 2, 2),
+    new THREE.ShaderMaterial({
+      uniforms,
+      defines,
+      side: THREE.BackSide,
+      depthWrite: false,
+      vertexShader: /* glsl */ `
+      varying vec3 sight;
+      void main() {
+        sight = position;
+        gl_Position = (projectionMatrix * vec4(mat3(viewMatrix) * position, 1.)).xyww;
+      }`,
+      fragmentShader: /* glsl */ `
+      varying vec3 sight;
+      uniform vec3 zenith;
+      ${atmosphere}
+      void main() {
+        vec3 d = normalize(sight);
+        float up = d.y + dip;
+        float edge = max(fwidth(up), 0.0001);
+        vec3 color;
+        if (up < -edge) {
+          color = planet(d);
+        } else {
+          float mu = max(dot(d, solar), 0.);
+          color = mix(haze, zenith, 1. - exp(-3.4 * max(up,0.)));
+          color += vec3(1.,.8,.53) * (.22 * pow(mu, 9.) + .5 * pow(mu, 110.) + 3. * smoothstep(.99988, .99998, mu));
+          vec2 cloud = d.xz / max(.05, d.y + .08) * .32 + cameraPosition.xz / 4800.;
+          float n = texture2D(weather, cloud).r + .19 * texture2D(weather, cloud * 3.8).r;
+          float coverage = smoothstep(.57, .78, n) * smoothstep(.03, .22, d.y);
+          color = mix(color, mix(vec3(.62,.72,.8), vec3(1.,.98,.94), smoothstep(.53,.8,n)), coverage * .92);
+          if (up < edge) color = mix(planet(d),color,smoothstep(-edge, edge, up));
+        }
+        gl_FragColor = vec4(color, 1.);
+        #include <colorspace_fragment>
+      }`,
+    }),
+  );
+  sky.frustumCulled = false;
+  sky.renderOrder = 20; // shade only pixels left uncovered by opaque scenery
+  sky.material.addEventListener('dispose', () => weather.dispose());
+  root.add(sky);
+
+  const ground = new THREE.MeshLambertMaterial({ vertexColors: true, map: siteMap(course, items, rocks) });
+  ground.defines = { ...ground.defines, ...defines, [course.surface.toUpperCase()]: 1 };
+  ground.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = 'varying vec3 site;\n' + shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `
+      #include <begin_vertex>
+      site = position;
+    `,
+    );
+    shader.fragmentShader = atmosphere + '\nvarying vec3 site; uniform float time;\n' + shader.fragmentShader
+      .replace(
+        '#include <color_fragment>',
+        /* glsl */ `
+        #include <color_fragment>
+        vec2 p = site.xz;
+        vec3 grain = texture2D(weather, p / 7.).rgb;
+        vec3 broad = texture2D(weather, p / 93.).rgb;
+        float detail = .63 + broad.r * .43 + grain.g * .18 + grain.b * .14;
+        #ifdef GRASS
+          detail += .54 * (grain.b - .5);
+          diffuseColor.rgb *= mix(vec3(.75,.93,.95), vec3(1.2,1.,.83), broad.g);
+        #endif
+        #ifdef SAND
+          float beds = sin(.86 * site.y + 5. * broad.r + .016 * p.x);
+          diffuseColor.rgb *= mix(vec3(1.), vec3(.78,.53,.38) + .09*beds, smoothstep(1.,23.,site.y));
+          detail += .06 * sin(p.y * 14. + 8. * grain.r + 14. * broad.r) * (1.-smoothstep(5.,35.,length(vViewPosition)));
+        #endif
+        #ifdef HARBOR
+          vec2 joint = abs(fract(p / 5. + .5) - .5);
+          float seam = min(joint.x, joint.y);
+          detail *= .61 + .39 * smoothstep(0.,.006,seam);
+          float coast = p.y - shoreline(p.x);
+          if (coast > 0.) {
+            vec2 waves = p * vec2(.009,.076) + .45 * broad.rg + .16 * sin(.025*p.yx);
+            float ripple = texture2D(weather, waves + time * .018).r + texture2D(weather, waves * 2.37 - time * .014).r;
+            ripple += .34 * (grain.g - .5);
+            ripple = mix(ripple, .88 + .18*broad.r, smoothstep(65., 395., length(vViewPosition)));
+            float glint = pow(max(0., 1. - abs(normalize(vViewPosition).y)), 3.);
+            diffuseColor.rgb = mix(vec3(.012,.119,.155), vec3(.09,.235,.34), glint) * (.25 + .78 * ripple);
+            detail = 1. + 2.5 * smoothstep(1.38,1.6,ripple) + 1.4 * (1. - smoothstep(0.,3.,coast));
+          }
+        #endif
+        diffuseColor.rgb *= detail;
+      `,
+      ).replace(
+        '#include <fog_fragment>',
+        /* glsl */ `
+        vec3 look = site - cameraPosition;
+        float range = length(look);
+        float fade = max(smoothstep(1250.,2100.,range),smoothstep(1600.,2150.,length(site.xz)));
+        float mist = .77 * (1.-exp(-max(0.,range-90.) * .00125));
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, linearToOutputTexel(vec4(haze,1.)).rgb, mist);
+        if (fade > 0.) gl_FragColor.rgb = mix(gl_FragColor.rgb,linearToOutputTexel(vec4(planet(normalize(look)),1.)).rgb,fade);
+      `,
+      );
+  };
+  const mesh = new THREE.Mesh(terrain.geometry, ground);
+  mesh.receiveShadow = true;
+  mesh.renderOrder = 10;
+  root.add(mesh);
+  return (altitude: number, seconds: number) => {
+    uniforms.height.value = Math.max(0, altitude);
+    uniforms.dip.value = horizonDip(altitude);
+    uniforms.time.value = seconds;
+  };
+}

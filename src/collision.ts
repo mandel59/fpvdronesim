@@ -1,4 +1,5 @@
-import { Vector3 } from 'three';
+import { Box3, type BufferGeometry, Sphere, Triangle, Vector3 } from 'three';
+import type { Terrain } from './terrain';
 
 /** Box rotated about the vertical axis by `yaw`. */
 export interface BoxCollider {
@@ -42,34 +43,125 @@ export function sphereCollider(center: Vector3, r: number): SphereCollider {
   return { type: 'sphere', center: center.clone(), r, bound: r };
 }
 
+const CELL_SIZE = 6;
+
+/** Static triangle grid for the canyon. Store index offsets into the actual
+ * render buffers. Only a small area around the drone needs unpacked triangles.
+ * The cache is reused by every contact at the 1 kHz physics rate. */
+class SurfaceGrid {
+  private readonly cells = new Map<number, number[]>();
+  private readonly box = new Box3();
+  private readonly neighborhood = new Sphere();
+  private readonly candidates = new Set<number>();
+  private readonly nearby: Triangle[] = [];
+  private readonly closest = new Vector3();
+  private count = 0;
+  private readonly nx: number;
+  private readonly ny: number;
+
+  constructor(private readonly geometry: BufferGeometry) {
+    geometry.computeBoundingBox();
+    const size = geometry.boundingBox!.getSize(new Vector3());
+    this.nx = Math.ceil(size.x / CELL_SIZE) + 2;
+    this.ny = Math.ceil(size.y / CELL_SIZE) + 2;
+    const tri = new Triangle();
+    for (let i = 0; i < geometry.index!.count; i += 3) {
+      this.read(tri, i);
+      if (tri.getArea() < 1e-7) continue;
+      this.box.makeEmpty().expandByPoint(tri.a).expandByPoint(tri.b).expandByPoint(tri.c);
+      this.visit(this.box, i);
+    }
+  }
+
+  private read(tri: Triangle, i: number) {
+    const index = this.geometry.index!.array;
+    tri.setFromAttributeAndIndices(this.geometry.attributes.position, index[i], index[i + 1], index[i + 2]);
+  }
+
+  /** Insert a triangle into all cells touched by its bounds, or collect candidates for a query. */
+  private visit(box: Box3, offset?: number) {
+    const { min, max } = box;
+    for (let z = Math.floor(min.z / CELL_SIZE); z <= Math.floor(max.z / CELL_SIZE); z++) {
+      for (let y = Math.floor(min.y / CELL_SIZE); y <= Math.floor(max.y / CELL_SIZE); y++) {
+        for (let x = Math.floor(min.x / CELL_SIZE); x <= Math.floor(max.x / CELL_SIZE); x++) {
+          const key = x + this.nx * (y + this.ny * z);
+          const cell = this.cells.get(key);
+          if (offset === undefined) {
+            if (cell) for (const i of cell) this.candidates.add(i);
+          } else if (cell) cell.push(offset);
+          else this.cells.set(key, [offset]);
+        }
+      }
+    }
+  }
+
+  contact(p: Vector3, r: number, outN: Vector3, best: number): number {
+    const sphere = this.neighborhood;
+    const margin = sphere.radius - r;
+    if (margin < 0 || sphere.center.distanceToSquared(p) > margin * margin) {
+      sphere.set(p, r + .65);
+      this.candidates.clear();
+      if (sphere.intersectsBox(this.geometry.boundingBox!)) this.visit(sphere.getBoundingBox(this.box));
+      this.count = 0;
+      for (const i of this.candidates) {
+        const tri = this.nearby[this.count] ??= new Triangle();
+        this.read(tri, i);
+        if (sphere.containsPoint(tri.closestPointToPoint(p, this.closest))) this.count++;
+      }
+    }
+    for (let i = 0; i < this.count; i++) {
+      const tri = this.nearby[i];
+      tri.closestPointToPoint(p, this.closest);
+      const d2 = p.distanceToSquared(this.closest);
+      if (d2 >= r * r) continue;
+      const distance = Math.sqrt(d2);
+      if (r - distance <= best) continue;
+      best = r - distance;
+      if (distance > 1e-8) outN.subVectors(p, this.closest).multiplyScalar(1 / distance);
+      else tri.getNormal(outN);
+    }
+    return best;
+  }
+}
+
 /**
- * Static collision world: a ground plane at y=0 plus primitive colliders.
+ * Static collision world: level ground or course terrain, primitives and an optional rock surface.
  * `query` returns the penetration depth of a sphere and the contact normal.
  */
 export class CollisionWorld {
   colliders: Collider[] = [];
   private active: Collider[] = [];
 
+  private surface?: SurfaceGrid;
+  private readonly groundNormal = new Vector3(0, 1, 0);
+
+  constructor(private readonly terrain?: Terrain) {}
+
   add(c: Collider): void {
     this.colliders.push(c);
+  }
+
+  setSurface(geometry: BufferGeometry): void {
+    this.surface = new SurfaceGrid(geometry);
   }
 
   /** Selects colliders near `p` for subsequent queries (call once per frame). */
   broadphase(p: Vector3, radius: number): void {
     this.active.length = 0;
     for (const c of this.colliders) {
-      const d = c.center.distanceTo(p);
-      if (d < c.bound + radius) this.active.push(c);
+      const reach = c.bound + radius;
+      if (c.center.distanceToSquared(p) < reach * reach) this.active.push(c);
     }
   }
 
   /** Returns penetration depth (> 0 when touching) and writes the outward normal into outN. */
   query(p: Vector3, r: number, outN: Vector3): number {
     let best = 0;
-    const dg = r - p.y;
+    const height = this.terrain?.heightAt(p.x, p.z, this.groundNormal) ?? 0;
+    const dg = r - (p.y - height) * this.groundNormal.y;
     if (dg > best) {
       best = dg;
-      outN.set(0, 1, 0);
+      outN.copy(this.groundNormal);
     }
     for (const c of this.active) {
       if (c.type === 'sphere') {
@@ -129,6 +221,6 @@ export class CollisionWorld {
         }
       }
     }
-    return best;
+    return this.surface ? this.surface.contact(p, r, outN, best) : best;
   }
 }

@@ -18,7 +18,7 @@ import { fcThrottle, fcThrottleInverse } from './fc';
 import { FLIGHT_MODES, loadSettings, saveSettings, STD_BUTTON_NAMES, type ButtonAction, type FlightMode, type ViewMode } from './settings';
 import { Tutorial, type TutorialCourseId } from './tutorial';
 import { SettingsUI } from './ui';
-import { buildWorld, disposeWorld, highlightGates, updateWindsocks, updateWorld } from './world';
+import { buildWorld, disposeWorld, updateWindsocks, updateWorld } from './world';
 import { indoorZones } from './scenery';
 import { configureWind, effectiveWind, WindGrid, WindModel, type WindGridMessage } from './wind';
 
@@ -544,11 +544,11 @@ function frame(now: number): void {
     (disc.material as THREE.MeshBasicMaterial).opacity = Math.min(0.35, quad.motor[i] * 1.2);
     disc.visible = quad.motor[i] > 0.05;
   });
-  highlightGates(world, race.next);
+  world.setTarget(race.next);
   const cam = updateCameras(dt);
   cam.updateMatrixWorld();
   cam.getWorldPosition(camPos);
-  updateWorld(world, quad.pos, camPos);
+  updateWorld(world, camPos, simTime, model.group.visible);
   updateWindsocks(world, wind, now / 1000);
   renderer.render(scene, cam);
 

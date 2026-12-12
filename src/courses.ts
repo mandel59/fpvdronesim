@@ -51,7 +51,8 @@ export const COURSES: Course[] = [
   {
     id: 'meadow',
     name: '草原サーキット',
-    description: '木立と建物の間を抜ける 10 ゲートの周回コース。高低差のあるゲートが 3 つあります。',
+    description: '風車のある牧草地を巡る 11 ゲート。納屋を抜けて上昇し、木橋の下へ切り返します。最後は干し草の並ぶ丘のふもとを低空で戻ります。',
+    layout: 2,
     elevation: 0,
     scenery: 'meadow',
     surface: 'grass',
@@ -60,13 +61,14 @@ export const COURSES: Course[] = [
     gates: [
       { x: 0, z: -30, bottom: 0.3 },
       { x: 22, z: -62, bottom: 0.3 },
-      { x: 58, z: -74, bottom: 4 },
-      { x: 92, z: -50, bottom: 0.3 },
-      { x: 96, z: -12, bottom: 0.3 },
-      { x: 70, z: 18, bottom: 7 },
-      { x: 32, z: 34, bottom: 0.3 },
-      { x: 2, z: 40, bottom: 2 },
-      { x: -28, z: 22, bottom: 0.3 },
+      { x: 51, z: -72, bottom: 0.8, hangTo: 6.4 },
+      { x: 80, z: -62, bottom: 5 },
+      { x: 92, z: -32, bottom: 2 },
+      { x: 66, z: -8, bottom: 0.45 },
+      { x: 60, z: 21, bottom: 1 },
+      { x: 32, z: 40, bottom: 5.4 },
+      { x: 0, z: 32, bottom: 0.6 },
+      { x: -26, z: 20, bottom: 0.3 },
       { x: -22, z: -4, bottom: 0.3 },
     ],
     // on the racing line 22 m before gate 1, facing it: take off and fly straight into the first gate
@@ -78,7 +80,8 @@ export const COURSES: Course[] = [
     id: 'factory',
     name: '臨海工場',
     description:
-      '大きな組立棟と倉庫棟、屋外プラントを行き来する 13 ゲートのコース。シャッターから組立棟に入り、柱の間を抜けて中 2 階の上へ上がり、高窓から渡り廊下（屋根付きのコンベア通路）を通って倉庫棟へ。棚の通路に急降下して外へ出たら、配管ラックの下、サイロの十字の隙間、鉄骨フレームの中段を抜けて、屋外コンベアの下をくぐって戻ります。',
+      '組立棟から高架の渡り廊下を通り、倉庫の棚の間へ急降下する 14 ゲート。屋外では配管とサイロを抜け、鉄骨の中段から海に向かって旋回し、港のクレーンとコンベアをくぐります。',
+    layout: 2,
     elevation: 5,
     scenery: 'factory',
     surface: 'paved',
@@ -97,7 +100,8 @@ export const COURSES: Course[] = [
       { x: 62, z: -45, bottom: 0.3 }, // under the pipe rack
       { x: 64, z: -8, bottom: 0.3 }, // the cross between the silos
       { x: 16, z: -8, bottom: 10, base: 8.3 }, // middle level of the steel frame
-      { x: -20, z: 12, bottom: 0.3 }, // under the outdoor conveyor
+      { x: 2, z: 24, bottom: 4, hangTo: 12 }, // under the cargo gantry
+      { x: -20, z: 25, bottom: 0.4 }, // under the outdoor conveyor
     ],
     // on the racing line 22 m before gate 1, facing it
     start: { x: -40.4, z: -3.5, yaw: 0.725 },
@@ -108,7 +112,7 @@ export const COURSES: Course[] = [
     id: 'canyon',
     name: '赤岩渓谷',
     description:
-      '標高 1,300 m の赤い岩の谷で、中央の岩山を一周する 12 ゲートのコース。広い涸れ川で岩柱をスラロームして天然アーチをくぐり、北の崖の棚の上のゲートを抜けたら、幅 10 m の S 字のスロットキャニオンへ急降下。出口に挟まった岩の下をくぐって、開けた谷を一気に戻ります。空気が薄く（海面の 88%）、推力が落ちます。',
+      '標高 1,300 m の赤い岩の谷で、中央の岩山を一周する 13 ゲート。涸れ川の岩柱を縫い、天然アーチの下から岩の尾根を越えて北の岩棚へ。幅の変わる S 字の峡谷を下り、岩の隙間から谷へ飛び出します。空気が薄く（海面の 88%）、推力が落ちます。',
     elevation: 1300,
     scenery: 'canyon',
     surface: 'sand',
@@ -119,7 +123,8 @@ export const COURSES: Course[] = [
       { x: -48, z: 2, bottom: 0.5 }, // hoodoo slalom
       { x: -66, z: -18, bottom: 0.5 },
       { x: -57, z: -42, bottom: 1 }, // under the natural arch
-      { x: -52, z: -85, bottom: 4 }, // round the north end of the wash
+      { x: -63, z: -63, bottom: 6, base: 4.5 }, // across the spine
+      { x: -47, z: -84, bottom: 6.5 }, // round the north end of the wash
       { x: -4, z: -90, bottom: 8.5, base: 8 }, // on the ledge
       // off the ledge, at the apex of the turn for the slot: a ~20 m radius between the north wall
       // and the butte (closer to the ledge it was a 9 m hairpin taken while dropping off the ledge)
@@ -127,11 +132,10 @@ export const COURSES: Course[] = [
       { x: 25, z: -60, bottom: 2 }, // diving into the slot
       { x: 29, z: -40, bottom: 1 }, // the S-bend
       { x: 25, z: -14, bottom: 0.3 }, // under the chockstone
-      { x: 12, z: 30, bottom: 0.5 }, // out into the valley
+      { x: 16, z: 27, bottom: 2.5 }, // out into the valley
       { x: -30, z: 45, bottom: 0.3 }, // the fast straight
     ],
-    // 2: gate 7 moved from (14, -86, bottom 6.5) to the apex of the turn off the ledge
-    layout: 2,
+    layout: 3,
     // on the racing line 22 m before gate 1, facing it
     start: { x: -51.5, z: 38.3, yaw: 0.397 },
     // behind and to the right of the pad, clear of the line in from the last gate

@@ -1,16 +1,20 @@
 /**
  * Solid scenery of each course as plain data (DOM-free): the world builder renders it and the same
- * list makes the colliders, so tests can fly the demo through the real obstacles. Decoration that
- * needs no collision (trees are placed at random around the course line, ground markings, the sea)
- * stays in world.ts.
+ * list makes the colliders. The canyon uses its detailed mesh for contacts and coarse wind proxies.
  */
 import { Vector3 } from 'three';
 import { boxCollider, cylCollider, type CollisionWorld } from './collision';
 import type { Course } from './courses';
+import { canyonGeometry, canyonWindShapes } from './rocks';
 
 export type SceneryMaterial =
   | 'concrete'
   | 'brick'
+  | 'barn'
+  | 'timber'
+  | 'hay'
+  | 'mill'
+  | 'gantry'
   | 'roof'
   | 'steel'
   | 'post'
@@ -62,27 +66,34 @@ const box = (x: number, y0: number, z: number, w: number, h: number, d: number, 
 });
 const cyl = (x: number, z: number, y0: number, y1: number, r: number, mat: SceneryMaterial): SceneryCyl => ({ kind: 'cyl', x, z, y0, y1, r, mat });
 
+/** The barn has open gable ends, with the gate suspended from its central tie beam.
+ * The bridge follows the dry drainage ditch on the inside of the bend. */
 function meadow(): SceneryItem[] {
   const s: SceneryItem[] = [
-    box(-60, 0, -55, 26, 9, 16, 0.35, 'brick'),
-    box(-60, 9, -55, 26, 0.4, 16.6, 0.35, 'roof'),
-    box(130, 0, -30, 10, 32, 10, 0.1, 'concrete'),
-    box(40, 0, -20, 0.5, 14, 0.5, 0, 'post'),
-    box(60, 0, -40, 0.5, 18, 0.5, 0, 'post'),
+    cyl(32, -29, 0, 16, 3.8, 'mill'),
+    cyl(32, -29, 16, 18.8, 2.3, 'roof'),
+    box(51, 7, -72, 27, 0.32, 17, 0, 'roof'),
+    box(66, 5, -8, 40, 0.55, 5.8, 0, 'timber'),
   ];
-  // shipping containers
-  for (let i = 0; i < 6; i++) {
-    const stack = i % 3 === 0 ? 2 : 1;
-    for (let k = 0; k < stack; k++) s.push(box(10 + i * 3, k * 2.6, -105 + (i % 2) * 0.6, 2.4, 2.6, 12, 0, `container${i % 4}` as SceneryMaterial));
-  }
-  // fly-through frame ("bando")
-  const bx = -45, bz = 45, bs = 16, bh = 9;
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) s.push(box(bx + (sx * bs) / 2, 0, bz + (sz * bs) / 2, 0.8, bh, 0.8, 0, 'concrete'));
   for (const k of [-1, 1]) {
-    s.push(box(bx + (k * bs) / 2, bh, bz, 0.8, 0.8, bs + 0.8, 0, 'concrete'));
-    s.push(box(bx, bh, bz + (k * bs) / 2, bs + 0.8, 0.8, 0.8, 0, 'concrete'));
+    s.push(box(51, 0, -72 + k * 7.6, 26, 7, 0.4, 0, 'barn'));
+    for (const x of [38, 44.5, 51, 57.5, 64]) {
+      s.push(box(x, 0, -72 + k * 7.2, 0.48, 7, 0.5, 0, 'timber'));
+    }
+    for (const x of [47, 56, 76, 85]) s.push(box(x, 0, -8 + 2 * k, 0.65, 5, 0.65, 0, 'timber'));
+    s.push(box(66, 5.55, -8 + k * 2.8, 40, 1, 0.13, 0, 'timber'));
   }
-  s.push(box(bx, 4, bz, bs, 0.4, 4, 0, 'concrete'));
+  for (const x of [38, 44.5, 51, 57.5, 64]) s.push(box(x, 6.4, -72, 0.45, 0.6, 15, 0, 'timber'));
+  // Pasture fences with gaps for the track and several haystacks.
+  for (const [x, z, w, yaw] of [[-5, -60, 42, 0.8], [16, -11, 28, 0.85], [25, 55, 58, -0.12],
+    [25, 16, 32, -0.2], [104, -37, 46, 1.5], [-42, 4, 43, 1.4], [35, -95, 56, 0.14]]) {
+    s.push(box(x, 0, z, w, 1.3, 0.16, yaw, 'timber'));
+  }
+  for (const [x, z] of [[4, -52], [19, -39], [10, 16], [-19, 42], [-11, 43], [41, 24],
+    [13, 51], [82, 8], [87, 14], [43, -66], [55, -78], [21, -91], [-38, -27]]) {
+    for (const dx of [-1, 1]) s.push(cyl(x + dx, z, 0, 1.45, 0.98, 'hay'));
+    s.push(cyl(x, z, 1.45, 2.9, 0.97, 'hay'));
+  }
   return s;
 }
 
@@ -130,10 +141,10 @@ function building(
 
 /**
  * The factory site. Route: yard -> A (assembly hall) through its roller door, between the columns,
- * climb over the mezzanine and out of a high window -> enclosed conveyor gallery -> B (warehouse)
+ * climb over the mezzanine and out of a high window -> glazed conveyor gallery -> B (warehouse)
  * at the upper level, dive into the rack aisle, out of its door -> under the pipe rack -> through
  * the cross between four silos -> through the middle level of a steel process frame -> dive under
- * an outdoor conveyor -> yard.
+ * the quayside gantry and outdoor conveyor -> yard.
  */
 export const FACTORY = {
   A: { x0: -100, x1: -30, z0: -110, z1: -50, h: 15 },
@@ -221,8 +232,14 @@ function factory(): SceneryItem[] {
   s.push(cyl(16, -22, 0, 38, 2.5, 'tank'));
   s.push(cyl(28, -24, 0, 28, 2, 'tank'));
   s.push(cyl(16, -8, 16.3, 21, 2, 'tank')); // vessel on the upper floor
-  s.push(cyl(6, 6, 0, 7, 3, 'tank'));
-  // outdoor conveyor crossing the return leg; the course goes under it at z = 12
+  s.push(cyl(-5, 1, 0, 7, 3, 'tank'));
+  // Ship-to-shore gantry. The approach from the process frame runs diagonally under the beam.
+  for (const x of [-10, 14]) {
+    for (const z of [20, 28]) s.push(box(x, 0, z, 1.2, 12, 1.2, 0, 'gantry'));
+    s.push(box(x, 0, 24, 1.8, 1.1, 12, 0, 'steel'));
+  }
+  s.push(box(2, 12, 24, 31, 1.6, 4, 0, 'gantry'));
+  // outdoor conveyor crossing the return leg; the course goes under it at z = 25
   s.push(box(-20, 5, 14, 2.4, 1.4, 52, 0, 'gallery'));
   for (const z of [-8, 36]) for (const dx of [-1, 1]) s.push(box(-20 + dx, 0, z, 0.4, 5, 0.4, 0, 'steel'));
 
@@ -237,6 +254,7 @@ function factory(): SceneryItem[] {
   };
   for (let i = 0; i < 6; i++) stack(-122 + i * 3, -30, 0, 1 + (i % 3 === 0 ? 1 : 0), i);
   for (let i = 0; i < 5; i++) stack(-118 + i * 3, 0, 0, 2 - (i % 2), i + 1);
+  for (let i = 0; i < 10; i++) stack(-14 + 3 * i, 47, 0, 1 + i % 3, i);
   // tank farm east
   for (const [x, z, r] of [[110, -40, 7], [110, -10, 7], [128, -25, 6]] as const) s.push(cyl(x, z, 0, 11, r, 'tank'));
   // office block by the gate to the site
@@ -244,97 +262,6 @@ function factory(): SceneryItem[] {
   s.push(box(-78, 12, 34, 20.4, 0.4, 12.4, 0, 'roof'));
   // light masts
   for (const [x, z] of [[-62, 20], [0, -30], [40, 30], [-110, -60], [90, -60]]) s.push(box(x, 0, z, 0.4, 18, 0.4, 0, 'post'));
-  return s;
-}
-
-/** Deterministic pseudo-random numbers (the same rocks in the app, the wind worker and the tests). */
-function seeded(seed: number): () => number {
-  return () => {
-    seed |= 0;
-    seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-/**
- * A cliff as a row of rock blocks along x (alongX) or z from a0 to a1. `face` is the side towards
- * the course and `back` the far side; blocks only recede from the face (by up to `jag`), never
- * stick out into the flying space. Heights vary around h, with set-back caps on some blocks for a
- * stepped, layered look.
- */
-function cliff(s: SceneryItem[], rnd: () => number, alongX: boolean, a0: number, a1: number, face: number, back: number, h: number, jag: number): void {
-  const dir = Math.sign(back - face);
-  for (let a = a0; a < a1 - 0.5; ) {
-    const len = Math.min(a1 - a, 5 + rnd() * 5);
-    const f = face + dir * jag * rnd();
-    const depth = Math.abs(back - f), mid = (f + back) / 2, c = a + len / 2;
-    const hh = h * (0.85 + 0.3 * rnd());
-    s.push(alongX ? box(c, 0, mid, len + 0.6, hh, depth, 0, 'rock') : box(mid, 0, c, depth, hh, len + 0.6, 0, 'rock'));
-    if (rnd() < 0.6) {
-      const f2 = f + dir * (1.5 + rnd() * 2.5), d2 = Math.abs(back - f2), m2 = (f2 + back) / 2, ch = 2 + rnd() * 5;
-      if (d2 > 1) s.push(alongX ? box(c, hh, m2, len * 0.8, ch, d2, 0, 'rock') : box(m2, hh, c, d2, ch, len * 0.8, 0, 'rock'));
-    }
-    a += len;
-  }
-}
-
-/** A hoodoo: a column of stacked, uneven rock drums with a wider cap stone. */
-function hoodoo(s: SceneryItem[], rnd: () => number, x: number, z: number, h: number, r: number): void {
-  let y = 0;
-  while (y < h - 0.5) {
-    const seg = Math.min(h - y, 1.5 + rnd() * 1.8);
-    s.push(cyl(x + (rnd() - 0.5) * 0.3, z + (rnd() - 0.5) * 0.3, y, y + seg, r * (0.7 + 0.35 * rnd()), 'rock'));
-    y += seg;
-  }
-  s.push(cyl(x, z, y, y + 0.9, r * 1.35, 'rock'));
-}
-
-/**
- * The red-rock canyon. Walls on the west, north and east, open to the south; a butte in the middle
- * and the course runs clockwise round it: up the wide wash (hoodoo slalom, natural arch), along the
- * north wall (a gate on a ledge), down a 10 m slot canyon with an S-bend and a chockstone at its
- * mouth, and back along the open valley.
- */
-function canyon(): SceneryItem[] {
-  const s: SceneryItem[] = [];
-  const rnd = seeded(77);
-  // canyon walls
-  cliff(s, rnd, false, -115, 40, -80, -100, 34, 3); // west, face x = -80
-  cliff(s, rnd, false, -115, 40, 55, 75, 34, 3); // east, face x = 55
-  cliff(s, rnd, true, -100, 75, -95, -115, 36, 3); // north, face z = -95
-  s.push(box(-4, 0, -92, 12, 8, 12, 0, 'rock')); // ledge on the north wall (x -10..2), 8 m up
-  // the butte: core and craggy faces (its north-east corner cut back, and the fin set back, to open
-  // the slot's mouth for the turn in)
-  s.push(box(-7.5, 0, -37.5, 43, 28, 63, 0, 'rock'));
-  cliff(s, rnd, false, -75, 0, -35, -27, 30, 2.5); // west face (the wash)
-  cliff(s, rnd, true, -35, 10, -75, -67, 30, 2.5); // north face
-  cliff(s, rnd, true, -35, 20, 0, -8, 27, 2); // south face (the valley)
-  // the slot: 10 m wide between the butte's east face and a rock fin, with an S-bend (shifted 4 m
-  // east from z -50 to -30, in 2 m steps); smooth faces, nothing juts into it
-  for (const [x0, z0, z1, h] of [[20, -66, -54, 29], [22, -54, -50, 29], [24, -50, -30, 30], [22, -30, -26, 29], [20, -26, 0, 28]] as const) {
-    s.push(box((14 + x0) / 2, 0, (z0 + z1) / 2, x0 - 14, h, z1 - z0, 0, 'rock'));
-  }
-  for (const [x0, z0, z1, h] of [[30, -66, -54, 30], [32, -54, -50, 30], [34, -50, -30, 31], [32, -30, -26, 30], [30, -26, -12, 29]] as const) {
-    s.push(box((x0 + 55) / 2, 0, (z0 + z1) / 2, 55 - x0, h, z1 - z0, 0, 'rock'));
-  }
-  s.push(box(25, 4.4, -14, 12, 3, 4, 0, 'rock')); // chockstone wedged across the slot's mouth
-  // natural arch over the wash
-  s.push(box(-69, 0, -42, 6, 10, 6, 0, 'rock'));
-  s.push(box(-45, 0, -42, 6, 10, 6, 0, 'rock'));
-  s.push(box(-57, 10, -42, 32, 4, 6, 0, 'rock'));
-  s.push(box(-57, 14, -42, 24, 1.5, 5, 0, 'rock'));
-  // hoodoos: two inside the slalom turns, the rest around the wash
-  hoodoo(s, rnd, -58, 4, 11, 2.2);
-  hoodoo(s, rnd, -56, -20, 13, 2.4);
-  hoodoo(s, rnd, -73, 12, 9, 1.8);
-  hoodoo(s, rnd, -42, -30, 12, 2);
-  hoodoo(s, rnd, -74, -30, 10, 2);
-  // boulders in the valley
-  for (const [x, z, r] of [[35, 15, 3], [-5, 55, 2.5], [-70, 50, 3.5], [45, 48, 3], [60, 20, 4]] as const) {
-    s.push(box(x, 0, z, r * 2, r * 1.4, r * 1.6, rnd() * 3, 'rock'));
-  }
   return s;
 }
 
@@ -366,13 +293,13 @@ export function windsockSpots(course: Course): { x: number; y0: number; z: numbe
   const side = course.scenery === 'factory' ? -6 : 6; // + = left of the take-off heading
   const pad = { x: x + fx * 2 + fz * side, y0: 0, z: z + fz * 2 - fx * side };
   if (course.scenery === 'factory') return [pad, { x: 10, y0: 0, z: 62 }, { x: 40, y0: FACTORY.B.h + 0.5, z: -110 }, { x: -110, y0: 0, z: -40 }];
-  if (course.scenery === 'canyon') return [pad, { x: -7, y0: 28, z: -37 }, { x: -75, y0: 0, z: 30 }, { x: 40, y0: 0, z: 30 }];
+  if (course.scenery === 'canyon') return [pad, { x: -42, y0: 0, z: 17 }, { x: -75, y0: 0, z: 30 }, { x: 40, y0: 0, z: 30 }];
   return [pad, { x: -30, y0: 0, z: 45 }];
 }
 
-/** The solid scenery of a course (with the windsock poles). */
+/** Solid scenery (coarse wind shapes for the canyon) with the windsock poles. */
 export function sceneryItems(course: Course): SceneryItem[] {
-  const items = course.scenery === 'factory' ? factory() : course.scenery === 'canyon' ? canyon() : meadow();
+  const items = course.scenery === 'factory' ? factory() : course.scenery === 'canyon' ? canyonWindShapes() : meadow();
   for (const p of windsockSpots(course)) items.push(cyl(p.x, p.z, p.y0, p.y0 + WINDSOCK_POLE, 0.05, 'post'));
   return items;
 }
@@ -396,11 +323,15 @@ export function windBodies(course: Course): SceneryItem[] {
   return bodies;
 }
 
-export function addSceneryColliders(collision: CollisionWorld, items: readonly SceneryItem[]): void {
+export function addSceneryColliders(collision: CollisionWorld, items: readonly SceneryItem[]) {
+  const rocks = items.some((it) => it.mat === 'rock') ? canyonGeometry() : undefined;
+  if (rocks) collision.setSurface(rocks);
   for (const it of items) {
+    if (it.mat === 'rock') continue; // coarse cross sections are only for wind
     if (it.kind === 'box') collision.add(boxCollider(new Vector3(it.x, it.y0 + it.h / 2, it.z), new Vector3(it.w / 2, it.h / 2, it.d / 2), it.yaw));
     else collision.add(cylCollider(it.x, it.z, it.y0, it.y1, it.r));
   }
+  return rocks;
 }
 
 /** Ground-plan footprints (x, z, radius) to keep random decoration (trees) away from. */
