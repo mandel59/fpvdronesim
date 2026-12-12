@@ -18,7 +18,7 @@ import { fcThrottle, fcThrottleInverse } from './fc';
 import { FLIGHT_MODES, loadSettings, saveSettings, STD_BUTTON_NAMES, type ButtonAction, type FlightMode, type ViewMode } from './settings';
 import { Tutorial, type TutorialCourseId } from './tutorial';
 import { SettingsUI } from './ui';
-import { buildWorld, disposeWorld, updateWindsocks, updateWorld } from './world';
+import { buildWorld, disposeWorld, updateWorld } from './world';
 import { indoorZones } from './scenery';
 import { configureWind, effectiveWind, WindGrid, WindModel, type WindGridMessage } from './wind';
 
@@ -549,7 +549,7 @@ function frame(now: number): void {
   cam.updateMatrixWorld();
   cam.getWorldPosition(camPos);
   updateWorld(world, camPos, simTime, model.group.visible);
-  updateWindsocks(world, wind, now / 1000);
+  for (const sock of world.windsocks) sock.update(wind, running ? dt : 0);
   renderer.render(scene, cam);
 
   // sound
