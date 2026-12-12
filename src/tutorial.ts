@@ -1,5 +1,6 @@
+import { tr, type LabelKey, type Language } from './i18n';
 import { Vector3 } from 'three';
-import { icon, keycap } from './uiElements';
+import { icon, keycap, languageSelect } from './uiElements';
 import type { Action, InputManager } from './input';
 import { hoverThrottle, type Quad } from './quad';
 import type { RaceTracker } from './race';
@@ -41,14 +42,14 @@ function names(input: InputManager): Names {
   const pad = input.source === 'gamepad' ? input.getGamepad() : null;
   if (!pad) {
     return {
-      device: 'キーボード',
-      thrUp: 'W キーでスロットルを上げる',
-      thrHold: 'W / S キーでスロットルを微調整して、高さを保ちます。',
-      thrDown: 'S キーでスロットルを下げる（Space で即 0）',
-      yaw: 'A / D キー',
-      pitch: '↑ / ↓ キー',
-      roll: '← / → キー',
-      centerPitchRoll: '矢印キーを離す',
+      device: tr('keyboard'),
+      thrUp: tr('keyThrottleUp'),
+      thrHold: tr('keyThrottleHold'),
+      thrDown: tr('keyThrottleDown'),
+      yaw: 'A / D',
+      pitch: '↑ / ↓',
+      roll: '← / →',
+      centerPitchRoll: tr('releaseArrows'),
       next: 'Enter',
       reset: 'R',
       mode: 'M',
@@ -59,43 +60,43 @@ function names(input: InputManager): Names {
     };
   }
   const p = input.profileFor(pad);
-  const btn = (i: number, fallback: string) => (i < 0 ? fallback : pad.mapping === 'standard' && STD_BUTTON_NAMES[i] ? STD_BUTTON_NAMES[i] : `ボタン${i}`);
+  const btn = (i: number, fallback: string) => (i < 0 ? fallback : pad.mapping === 'standard' && STD_BUTTON_NAMES[i] ? STD_BUTTON_NAMES[i] : tr('button', { index: i }));
   const common = {
-    yaw: '左スティックの左右',
-    pitch: '右スティックの上下',
-    roll: '右スティックの左右',
-    centerPitchRoll: '右スティックを中央に戻す',
+    yaw: tr('leftX'),
+    pitch: tr('rightY'),
+    roll: tr('rightX'),
+    centerPitchRoll: tr('centerRight'),
     next: p.buttons.next >= 0 ? `${btn(p.buttons.next, '')} / Enter` : 'Enter',
-    reset: btn(p.buttons.reset, 'R キー'),
-    mode: btn(p.buttons.mode, 'M キー'),
-    tutorial: btn(p.buttons.tutorial, 'T キー'),
-    demo: btn(p.buttons.demo, 'G キー'),
-    turtle: btn(p.buttons.turtle, 'F キー'),
+    reset: btn(p.buttons.reset, 'R'),
+    mode: btn(p.buttons.mode, 'M'),
+    tutorial: btn(p.buttons.tutorial, 'T'),
+    demo: btn(p.buttons.demo, 'G'),
+    turtle: btn(p.buttons.turtle, 'F'),
     cancel: p.buttons.menu >= 0 ? `${btn(p.buttons.menu, '')} / Esc` : 'Esc',
   };
   if (p.throttleMode === 'trigger') {
     return {
-      device: 'ゲームパッド',
-      thrUp: 'RT（右トリガー）を押し込む',
-      thrHold: 'RT の押し込み量でスロットルを微調整して、高さを保ちます。',
-      thrDown: 'RT をゆっくり離す',
+      device: tr('gamepad'),
+      thrUp: tr('triggerUp'),
+      thrHold: tr('triggerHold'),
+      thrDown: tr('triggerDown'),
       ...common,
     };
   }
   if (p.throttleMode === 'spring') {
     return {
-      device: 'ゲームパッド',
-      thrUp: '左スティックを上に倒す',
-      thrHold: '左スティックを上に倒す量を微調整して、高さを保ちます。中央に戻すとスロットル入力は 0% です。',
-      thrDown: '左スティックをゆっくり中央に戻す',
+      device: tr('gamepad'),
+      thrUp: tr('stickUp'),
+      thrHold: tr('stickHold'),
+      thrDown: tr('stickDown'),
       ...common,
     };
   }
   return {
-    device: '送信機',
-    thrUp: 'スロットル（左スティック）を上げる',
-    thrHold: 'スロットル（左スティック）を微調整して、高さを保ちます。',
-    thrDown: 'スロットル（左スティック）をゆっくり下げる',
+    device: tr('transmitter'),
+    thrUp: tr('radioUp'),
+    thrHold: tr('radioHold'),
+    thrDown: tr('radioDown'),
     ...common,
   };
 }
@@ -115,7 +116,7 @@ interface StepState {
 }
 
 interface Step {
-  title: string;
+  title: LabelKey;
   text: (n: Names) => string;
   tip?: (n: Names) => string;
   /** info steps advance with the "next" button instead of an objective */
@@ -183,35 +184,27 @@ function horizDist(a: Vector3, b: Vector3): number {
 /** Angle course: the basics with self-levelling. */
 const ANGLE_STEPS: Step[] = [
   {
-    title: 'ようこそ',
+    title: 'welcome',
     info: true,
-    text: (n) =>
-      `これは FPV（一人称視点）ドローンのシミュレーターです。画面はドローンに載ったカメラの映像です。\n` +
-      `いまは「${n.device}」で操作しています。この「アングル編」では、機体が自動で水平に戻るアングルモードで、離陸から着地、ゲート通過までを順番に練習します。\n` +
-      `チュートリアル中は墜落しても壊れません。`,
+    text: n => tr('welcomeLesson', n),
   },
   {
-    title: 'スティックの役割',
+    title: 'stickRoles',
     info: true,
-    text: (n) =>
-      `● スロットル：プロペラの回転数。上げると上昇、下げると下降\n` +
-      `● ヨー（${n.yaw}）：その場で左右に向きを変える\n` +
-      `● ピッチ（${n.pitch}）：前後に傾けて、前進・後退する\n` +
-      `● ロール（${n.roll}）：左右に傾けて、横に移動する\n\n` +
-      `画面下にスティックの位置を表示しています。最初は「アングルモード」で、スティックを離すと機体が自動で水平に戻ります。`,
+    text: n => tr('stickLesson', n),
   },
   {
-    title: '離陸',
+    title: 'takeoff',
     reset: true,
     mode: 'angle',
-    text: (n) => `${n.thrUp}と、ドローンが浮き上がります。高度 2 m まで上昇してみましょう。`,
-    tip: () => '右下の ALT が高度です。一気に上げすぎず、少しずつ。',
+    text: n => tr('takeoffTask', n),
+    tip: () => tr('altHint'),
     check: (h) => h.quad.pos.y / 2,
   },
   {
-    title: 'ホバリング',
-    text: (n) => `高度 1.5〜5 m の範囲に 5 秒間とどまりましょう。\n${n.thrHold}`,
-    tip: () => 'ドローンは「上がりすぎたら少し下げる、下がり始めたら少し上げる」の繰り返しで高さを保ちます。左下の THR が今のスロットル量です。',
+    title: 'hover',
+    text: n => tr('hoverTask', n),
+    tip: () => tr('hoverTip'),
     check: (h, s, dt) => {
       const y = h.quad.pos.y;
       s.hold = y >= 1.5 && y <= 5 ? s.hold + dt : Math.max(0, s.hold - dt * 2);
@@ -219,9 +212,9 @@ const ANGLE_STEPS: Step[] = [
     },
   },
   {
-    title: '向きを変える（ヨー）',
-    text: (n) => `高度を保ったまま、${n.yaw}でその場をぐるっと 1 回転してみましょう（左右どちらでも OK）。`,
-    tip: () => '回転中も高度が下がらないように、スロットルは保ったままにします。',
+    title: 'turnYaw',
+    text: n => tr('yawTask', n),
+    tip: () => tr('yawTip'),
     check: (h, s) => {
       const hd = heading(h.quad);
       let d = hd - s.lastHeading;
@@ -233,34 +226,32 @@ const ANGLE_STEPS: Step[] = [
     },
   },
   {
-    title: '前進（ピッチ）',
-    text: (n) => `${n.pitch}を前（上）に倒すと、機体が前に傾いて進みます。15 m 前進してみましょう。`,
-    tip: () => '機体を傾けると上向きの力が減るので、少しスロットルを足すと高度を保てます。止まるときは後ろに倒してブレーキ。',
+    title: 'forward',
+    text: n => tr('forwardTask', n),
+    tip: () => tr('forwardTip'),
     check: (h, s) => horizDist(h.quad.pos, s.startPos) / 15,
   },
   {
-    title: '横移動（ロール）',
-    text: (n) => `${n.roll}で機体を左右に傾けると、横に移動します。左右どちらかに 5 m 移動してみましょう。`,
-    tip: () => '向きは変えずに、横へスライドするイメージです。',
+    title: 'sideways',
+    text: n => tr('sideTask', n),
+    tip: () => tr('sideTip'),
     check: (h, s) => {
       _f.subVectors(h.quad.pos, s.startPos);
       return Math.abs(_f.dot(s.startRight)) / 5;
     },
   },
   {
-    title: '左右に旋回',
-    text: (n) =>
-      `前に進みながら、${n.yaw}で左右に曲がってみましょう。左に 90°、右に 90°（順番は自由）曲がるとクリアです。`,
-    tip: (n) =>
-      `${n.pitch}で前に進みながら${n.yaw}を入れると、カーブを描いて曲がります。曲がる側に${n.roll}を少し添えると、外側に膨らまずにきれいに曲がれます。`,
+    title: 'turnBoth',
+    text: n => tr('turnTask', n),
+    tip: n => tr('turnTip', n),
     check: (h, s) => turnBothWays(h, s, Math.PI / 2, 2),
   },
   {
-    title: 'ゲートを通過',
+    title: 'passGate',
     reset: true,
     mode: 'angle',
-    text: (n) => `正面にある緑に光るゲート（1 番）をくぐりましょう。離陸したら、${n.yaw}で向きを合わせて、${n.pitch}で前進します。`,
-    tip: (n) => `ゲートの高さ（地面から 0.5〜2 m 程度）まで高度を下げてから近づくと通りやすいです。ぶつかったら ${n.reset} でやり直せます。`,
+    text: n => tr('gateTask', n),
+    tip: n => tr('gateTip', n),
     check: (h, s) => {
       if (h.race.started) return 1;
       const g = h.race.gates[0];
@@ -269,50 +260,38 @@ const ANGLE_STEPS: Step[] = [
     },
   },
   {
-    title: '着地',
-    text: (n) => `最後は着地です。${n.thrDown}と、ゆっくり降下します。地面に静かに降りて、1 秒間止まりましょう。`,
-    tip: (n) => `地面に近づいたら降下速度を落とすと、ふんわり着地できます。止まっていれば、スロットルが残っていてもクリアです。${n.reset} でリセットしたときは、一度離陸してから着地しましょう。`,
+    title: 'landing',
+    text: n => tr('landTask', n),
+    tip: n => tr('landTip', n),
     check: (h, s, dt) => landed(h, s, dt, 30),
   },
   {
-    title: 'アングル編 完了！',
+    title: 'angleDone',
     info: true,
     nextCourse: 'acro',
-    text: (n) =>
-      `おつかれさまでした！ アングルモードの基本操作はこれで全部です。\n\n` +
-      `● ${n.reset}：リセット　● ${n.mode}：フライトモード切替\n` +
-      `● C：視点切替（FPV / 追従 / 目視）　● Esc：設定メニュー　● ${n.demo}：自動操縦のお手本デモ\n\n` +
-      `次は、実際の FPV レースやフリースタイルで使われる「アクロモード」を練習する「アクロ編」です。このまま進むか、「終了」でフリーフライトに戻って、番号順にゲートを回るレースに挑戦してみましょう。`,
+    text: n => tr('angleSummary', n),
   },
 ];
 
 /** Acro course: flying without self-levelling, step by step. */
 const ACRO_STEPS: Step[] = [
   {
-    title: 'アクロモードとは',
+    title: 'whatAcro',
     info: true,
-    text: (n) =>
-      `ピッチとロールの操作は、モードによって変わります。\n` +
-      `● アングルでは、機体をどれだけ傾けるかを決めます。${n.centerPitchRoll}と、機体は水平に戻ります。\n` +
-      `● アクロでは、機体を傾ける速さを決めます。${n.centerPitchRoll}と、回転が止まり、そのときの傾きを保ちます。\n\n` +
-      `アクロで水平に戻すには、機体が傾いた方向と逆に操作します。\n` +
-      `このあと、離陸から旋回、ゲート通過、着地までを練習します。モードは ${n.mode} で切り替えられます。「アングル編へ」で基本操作を復習できます。`,
+    text: n => tr('acroIntro', n),
   },
   {
-    title: 'アクロで離陸',
+    title: 'acroUp',
     reset: true,
     mode: 'acro',
-    text: (n) => `${n.thrUp}と浮き上がります。傾けないように、真っ直ぐ高度 2 m まで上がりましょう。`,
-    tip: (n) =>
-      `例えば右に傾いたら、ロール（${n.roll}）を左に操作します。機体が水平になったところで${n.centerPitchRoll}と、回転が止まります。30° 以上傾いたらやり直しです。`,
+    text: n => tr('acroUpTask', n),
+    tip: n => tr('acroUpTip', n),
     check: (h) => (tilt(h.quad) < (30 * Math.PI) / 180 ? h.quad.pos.y / 2 : 0),
   },
   {
-    title: '水平を保ってホバリング',
-    text: (n) => `高度 1.5〜5 m、傾き 15° 未満で 5 秒間ホバリングしましょう。\n${n.thrHold}`,
-    tip: (n) =>
-      `ピッチとロールで傾きを調整します。狙った角度で${n.centerPitchRoll}と、その傾きを保ちます。` +
-      `右に流れたら、少し左に傾けて減速します。止まりかけたら、右に操作して機体を水平に戻しましょう。`,
+    title: 'levelHover',
+    text: n => tr('levelTask', n),
+    tip: n => tr('levelTip', n),
     check: (h, s, dt) => {
       const y = h.quad.pos.y;
       const ok = y >= 1.5 && y <= 5 && tilt(h.quad) < (15 * Math.PI) / 180;
@@ -321,26 +300,23 @@ const ACRO_STEPS: Step[] = [
     },
   },
   {
-    title: '前進して止まる',
-    text: (n) => `ピッチ（${n.pitch}）で機体を少し前に傾け、20 m 前進しましょう。`,
-    tip: (n) =>
-      `前に傾けて${n.centerPitchRoll}と、その角度のまま前進します。高度が下がるときはスロットルを少し上げます。止まるには機体を後ろに傾け、減速したら水平に戻します。${n.reset} でやり直せます。`,
+    title: 'brake',
+    text: n => tr('brakeTask', n),
+    tip: n => tr('brakeTip', n),
     check: (h, s) => (h.quad.pos.y > 0.3 ? horizDist(h.quad.pos, s.startPos) / 20 : 0),
   },
   {
-    title: '左右にバンクターン',
-    text: (n) =>
-      `前に進みながら、左に 90°、右に 90°（順番は自由）曲がりましょう。${n.roll}で曲がる側に傾け、${n.pitch}を少し手前に引くと、曲がりながら進みます。`,
-    tip: (n) =>
-      `ヨー（${n.yaw}）だけで向きを変えると、勢いのまま横滑りします。実際の FPV では「ロールで傾けて、ピッチで引く」バンクターンが基本で、ヨーは少し添えるだけです。曲がり終えたら、反対側にロールを当てて傾きを戻します。`,
+    title: 'bank',
+    text: n => tr('bankTask', n),
+    tip: n => tr('bankTip', n),
     check: (h, s) => turnBothWays(h, s, Math.PI / 2, 3),
   },
   {
-    title: 'アクロでゲートを通過',
+    title: 'acroGate',
     reset: true,
     mode: 'acro',
-    text: (n) => `正面の緑に光るゲート（1 番）を、アクロモードでくぐりましょう。離陸して高さを合わせたら、${n.pitch}で前に傾けて進みます。`,
-    tip: (n) => `ゲートの手前で傾きを戻して、まっすぐ通り抜けるイメージで。ぶつかったら ${n.reset} でやり直せます。`,
+    text: n => tr('acroGateTask', n),
+    tip: n => tr('acroGateTip', n),
     check: (h, s) => {
       if (h.race.started) return 1;
       const g = h.race.gates[0];
@@ -349,24 +325,21 @@ const ACRO_STEPS: Step[] = [
     },
   },
   {
-    title: 'アクロで着地',
-    text: (n) => `機体を水平に保ったまま降下して（${n.thrDown}）、地面に静かに降りて 1 秒間止まりましょう。`,
-    tip: (n) => `降下中も傾きの修正は続けます。地面の近くでは降下速度を落として、水平のまま接地します。${n.reset} でリセットしたときは、一度離陸してから着地しましょう。`,
+    title: 'acroLand',
+    text: n => tr('acroLandTask', n),
+    tip: n => tr('acroLandTip', n),
     check: (h, s, dt) => landed(h, s, dt, 20),
   },
   {
-    title: 'アクロ編 完了！',
+    title: 'acroDone',
     info: true,
-    text: (n) =>
-      `おつかれさまでした！ アクロで飛べるようになりました。\n\n` +
-      `次は番号順にゲートを回るレースで練習しましょう。いきなりアクロが難しければ、傾きが一定以上にならない「アクロトレーナー」モード（${n.mode} で切替）を挟むのもおすすめです。` +
-      `${n.demo} の自動操縦デモで、スティック位置の表示をオンにすると、お手本の操作も見られます。`,
+    text: n => tr('acroSummary', n),
   },
 ];
 
-export const TUTORIAL_COURSES: Record<TutorialCourseId, { name: string; steps: Step[] }> = {
-  angle: { name: 'アングル編', steps: ANGLE_STEPS },
-  acro: { name: 'アクロ編', steps: ACRO_STEPS },
+export const TUTORIAL_COURSES: Record<TutorialCourseId, { name: LabelKey; steps: Step[] }> = {
+  angle: { name: 'angleCourse', steps: ANGLE_STEPS },
+  acro: { name: 'acroCourse', steps: ACRO_STEPS },
 };
 
 /** Courses the pilot has finished (localStorage), to pick where "T" starts. */
@@ -406,11 +379,11 @@ export class Tutorial {
     this.panel.className = 'hidden';
     this.panel.innerHTML = `
       <div class="tut-head"><span class="tut-step"></span><span class="tut-title"></span>
-        <button class="tut-course"></button><button class="tut-skip" title="この課題を飛ばす">スキップ</button><button class="tut-end">終了</button></div>
+        <button class="tut-course"></button><button class="tut-skip"></button><button class="tut-end"></button></div>
       <div class="tut-text"></div>
       <div class="tut-tip"></div>
       <div class="tut-warn hidden"></div>
-      <button class="tut-limit hidden">練習中だけ出力上限を100%にしてやり直す</button>
+      <button class="tut-limit hidden"></button>
       <div class="tut-bar"><div></div></div>
       <button class="tut-next primary"></button>`;
     document.body.append(this.panel);
@@ -438,11 +411,11 @@ export class Tutorial {
     this.welcome.className = 'hidden';
     this.welcome.innerHTML = `
       <div class="panel">
-        <h1 class="panel-title">FPV Drone Sim へようこそ</h1>
-        <p class="hint">はじめての方は、チュートリアルの「アングル編」で基本操作を練習しましょう。アングルモードに慣れている方は「アクロ編」から始められます。<br><span class="w-later"></span></p>
+        <h1 class="panel-title"></h1>
+        <p class="hint"><span class="w-intro"></span><br><span class="w-later"></span></p>
         <div class="footer"><button class="w-skip"></button><span><button class="w-demo"></button> <button class="w-acro"></button> <button class="w-start primary"></button></span></div>
       </div>`;
-    this.welcome.querySelector('h1')!.prepend(icon('quad'));
+    this.refreshLanguage();
     document.body.append(this.welcome);
     (this.welcome.querySelector('.w-start') as HTMLElement).addEventListener('click', () => this.start('angle'));
     (this.welcome.querySelector('.w-acro') as HTMLElement).addEventListener('click', () => this.start('acro'));
@@ -451,6 +424,29 @@ export class Tutorial {
       this.dismissOffer();
       this.onDemo();
     });
+  }
+
+  onLanguageChange: (lang: Language) => void = () => {};
+
+  /** Refresh copy without restarting a step, resetting the quad or changing progress. */
+  refreshLanguage(): void {
+    const skip = this.panel.querySelector<HTMLButtonElement>('.tut-skip')!;
+    skip.title = tr('skipTask');
+    skip.textContent = tr('skip');
+    this.panel.querySelector('.tut-end')!.textContent = tr('exit');
+    this.limitButton.textContent = tr('retryFull');
+    const title = this.welcome.querySelector('h1')!;
+    title.replaceChildren(icon('quad'), tr('welcomeTitle'));
+    this.welcome.querySelector('.w-intro')!.textContent = tr('welcomeHelp');
+    const old = this.welcome.querySelector('select');
+    const select = languageSelect(this.h.settings.language, lang => this.onLanguageChange(lang));
+    const focused = old && document.activeElement === old;
+    old?.remove();
+    title.after(select);
+    if (focused) select.focus();
+    this.welcomeKey = '';
+    if (this.offering) this.renderWelcome();
+    if (this.active) this.render();
   }
 
   /** Shows the welcome dialog on the very first visit. */
@@ -470,11 +466,11 @@ export class Tutorial {
     if (key === this.welcomeKey) return;
     this.welcomeKey = key;
     const q = (s: string) => this.welcome.querySelector(s) as HTMLElement;
-    q('.w-start').replaceChildren(keycap(n.next), 'アングル編から始める');
-    q('.w-acro').textContent = 'アクロ編';
-    q('.w-skip').replaceChildren(keycap(n.cancel), 'スキップ');
-    q('.w-demo').replaceChildren(keycap(n.demo), 'デモを見る');
-    q('.w-later').textContent = `あとからでも ${n.tutorial} や設定メニューの「ヘルプ」タブでいつでも始められます。`;
+    q('.w-start').replaceChildren(keycap(n.next), tr('startAngle'));
+    q('.w-acro').textContent = tr('acroCourse');
+    q('.w-skip').replaceChildren(keycap(n.cancel), tr('skip'));
+    q('.w-demo').replaceChildren(keycap(n.demo), tr('watchDemo'));
+    q('.w-later').textContent = tr('later', { key: n.tutorial });
   }
 
   private dismissOffer(): void {
@@ -617,35 +613,35 @@ export class Tutorial {
     const st = this.step;
     const n = names(this.h.input);
     this.lastSource = n.device;
-    this.stepEl.textContent = `${TUTORIAL_COURSES[this.course].name} ${this.index + 1} / ${this.steps.length}`;
-    this.courseEl.textContent = `${TUTORIAL_COURSES[this.otherCourse].name}へ`;
-    this.courseEl.title = `${TUTORIAL_COURSES[this.otherCourse].name}の最初から始める`;
-    this.titleEl.textContent = st.title;
+    this.stepEl.textContent = `${tr(TUTORIAL_COURSES[this.course].name)} ${this.index + 1} / ${this.steps.length}`;
+    this.courseEl.textContent = tr('switchLesson', { name: tr(TUTORIAL_COURSES[this.otherCourse].name) });
+    this.courseEl.title = tr('restartLesson', { name: tr(TUTORIAL_COURSES[this.otherCourse].name) });
+    this.titleEl.textContent = this.doneAt >= 0 ? tr('complete', { title: tr(st.title) }) : tr(st.title);
     this.textEl.textContent = st.text(n);
-    this.tipEl.textContent = st.tip ? `ヒント：${st.tip(n)}` : '';
+    this.tipEl.textContent = st.tip ? tr('tip', { text: st.tip(n) }) : '';
     this.tipEl.classList.toggle('hidden', !st.tip);
     this.bar.parentElement!.classList.toggle('hidden', !!st.info);
     this.nextEl.classList.toggle('hidden', !st.info);
     const next = st.nextCourse
-      ? `${TUTORIAL_COURSES[st.nextCourse].name}へ進む`
-      : this.index === this.steps.length - 1 ? 'フリーフライトへ' : '次へ';
+      ? tr('continueLesson', { name: tr(TUTORIAL_COURSES[st.nextCourse].name) })
+      : this.index === this.steps.length - 1 ? tr('freeFlight') : tr('next');
     this.nextEl.replaceChildren(keycap(n.next), next);
-    this.panel.classList.remove('done');
+    this.panel.classList.toggle('done', this.doneAt >= 0);
   }
 
   /** What keeps the pilot from flying right now (and what to do), or '' when nothing does. */
   private blocker(n: Names): string {
     const q = this.h.quad;
     const s = this.h.input.sticks;
-    if (this.h.turtleActive()) return `↻ タートルモード中：${n.pitch}・${n.roll}で起こしたい方向へ操作すると起き上がります。起き上がったら、スロットルを 0 にしてスティックを離すと再びアームします。`;
+    if (this.h.turtleActive()) return tr('flipHelp', n);
     // tipped over on the ground (whether or not it has been flagged as a crash yet)
     if (q.grounded && tilt(q) > (25 * Math.PI) / 180) {
-      return `⚠ 機体が倒れています。${n.turtle} でタートルモードにして起こすか、${n.reset} でやり直してください。`;
+      return tr('tipped', n);
     }
-    if (q.crashed) return '⚠ 墜落しました。止まるまで待つと、再びアームできます。';
+    if (q.crashed) return tr('crashedWait');
     if (q.armed) return '';
-    if (s.throttle >= 0.05) return `⚠ まずスロットルを 0 に戻してください（${n.thrDown}）。安全のため、スロットルを下げるまでモーターが回りません。`;
-    if (Math.max(Math.abs(s.roll), Math.abs(s.pitch), Math.abs(s.yaw)) >= 0.2) return '⚠ スティックを中央に戻すとアームします（倒したままだと、アームした瞬間に機体が傾くため）。';
+    if (s.throttle >= 0.05) return tr('zeroFirst', n);
+    if (Math.max(Math.abs(s.roll), Math.abs(s.pitch), Math.abs(s.yaw)) >= 0.2) return tr('centerFirst');
     return '';
   }
 
@@ -663,7 +659,7 @@ export class Tutorial {
     const limited = !st.info && !this.unlimited && limit <= required;
     this.limitButton.classList.toggle('hidden', !limited);
     const warn = limited
-      ? `出力上限が${Math.round(limit * 100)}%のため上昇できません。ホバリングには約${Math.round(required * 100)}%の出力が必要です。`
+      ? tr('noLift', { limit: Math.round(limit * 100), required: Math.round(required * 100) })
       : st.info ? '' : this.blocker(n);
     this.warnEl.classList.toggle('hidden', !warn);
     if (warn && this.warnEl.textContent !== warn) this.warnEl.textContent = warn;
@@ -677,7 +673,7 @@ export class Tutorial {
     if (this.progress >= 1) {
       this.doneAt = performance.now();
       this.panel.classList.add('done');
-      this.titleEl.textContent = `${st.title} — クリア！`;
+      this.titleEl.textContent = tr('complete', { title: tr(st.title) });
       this.h.chime();
     }
   }

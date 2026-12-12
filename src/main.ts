@@ -301,7 +301,9 @@ const xrProgress = document.createElement('small');
 let nextStatus = 0;
 const xrExit = document.createElement('button');
 xrExit.textContent = tr('exitVR');
+tutorial.onLanguageChange = language => ui.setLanguage(language);
 ui.onLanguageChange = () => {
+  tutorial.refreshLanguage();
   xrExit.textContent = tr('exitVR');
   hintDevice = undefined;
   flash = '';
