@@ -440,10 +440,10 @@ input.onAction = (a) => {
       if (demo.active) break;
       if (turtleOn) {
         setTurtle(false);
-        showFlash(tr('turtleOff'));
+        showFlash('TURTLE OFF');
       } else if (quad.grounded) {
         setTurtle(true); // the HUD shows TURTLE MODE and how to use it
-      } else showFlash(tr('landFirst'));
+      } else showFlash('LAND FIRST');
       break;
     case 'view':
       settings.sim.view = VIEWS[(VIEWS.indexOf(settings.sim.view) + 1) % VIEWS.length];
@@ -502,7 +502,7 @@ function updateRecovery(dt: number): void {
   if (turtleOn && upright) {
     setTurtle(false);
     quad.crashed = false;
-    showFlash(tr('upright'));
+    showFlash('UPRIGHT');
   }
   const still = quad.grounded && quad.vel.length() < 0.3 && quad.w.length() < 1;
   // tipped over and stuck without a crash (a soft flip, or left armed): there is no disarm switch, so
@@ -532,7 +532,7 @@ let capAlarmShown = false;
 /** Flash LAND SOON once when the alarm trips (the OSD line then stays on). */
 function checkCapAlarm(): void {
   const on = capAlarmOn();
-  if (on && !capAlarmShown && !demo.active) showFlash(tr('landSoon'));
+  if (on && !capAlarmShown && !demo.active) showFlash('LAND SOON');
   capAlarmShown = on;
 }
 
@@ -558,11 +558,11 @@ function stepPhysics(dt: number): void {
     acc -= h;
     if (!quad.crashed) {
       const ev = race.update(prevPos, quad.pos, simTime, !tutorial.active);
-      if (ev?.kind === 'start') showFlash(tr('goRace'));
+      if (ev?.kind === 'start') showFlash('GO!');
       else if (ev?.kind === 'lap') {
-        if (demo.active) showFlash(tr('demoLapTime', { time: fmtTime(ev.time) }));
+        if (demo.active) showFlash(`DEMO LAP ${fmtTime(ev.time)}`);
         else {
-          showFlash(tr('lapTime', { time: fmtTime(ev.time) }) + (ev.best ? `  ${tr('newBest')}` : ''));
+          showFlash(`LAP ${fmtTime(ev.time)}${ev.best ? '  BEST!' : ''}`);
           if (ev.best) bestLaps.submit(recordKey(course, world.gateSize), ev.time);
         }
       }

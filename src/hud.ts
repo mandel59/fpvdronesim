@@ -68,7 +68,8 @@ function fmtTime(t: number): string {
   return `${m}:${s.toFixed(2).padStart(5, '0')}`;
 }
 
-/** Betaflight-style OSD drawn on a 2D canvas overlay. */
+/** Flight instruments and warnings use fixed English OSD labels in every view.
+ * Simulator controls, menus and help follow the selected language. */
 export class Hud {
   private ctx: CanvasRenderingContext2D;
   private scale = 1;
@@ -151,8 +152,8 @@ export class Hud {
     const size = 64 * k;
     const gap = 64 * k;
     const boxes: [number, number, number, string, string][] = [
-      [cx - gap / 2 - size, s.yaw, s.throttle * 2 - 1, tr('throttle'), tr('yaw')],
-      [cx + gap / 2, s.roll, s.pitch, tr('pitch'), tr('roll')],
+      [cx - gap / 2 - size, s.yaw, s.throttle * 2 - 1, 'THR', 'YAW'],
+      [cx + gap / 2, s.roll, s.pitch, 'PITCH', 'ROLL'],
     ];
     for (const [x, sx, sy, vLabel, hLabel] of boxes) {
       const y = cy - size / 2;
@@ -266,19 +267,19 @@ export class Hud {
 
     // top-left: mode / status
     this.text(h.mode, pad, pad, 'left', 20, h.mode === 'ACRO' ? '#fff' : h.mode === 'TURTLE' ? '#fc6' : '#9ef');
-    this.text(tr(h.crashed ? 'hudCrash' : h.armed ? 'hudArmed' : 'hudDisarmed'), pad, pad + line, 'left', 18, h.crashed ? '#f55' : h.armed ? '#6f6' : '#fc6');
+    this.text(h.crashed ? 'CRASH' : h.armed ? 'ARMED' : 'DISARMED', pad, pad + line, 'left', 18, h.crashed ? '#f55' : h.armed ? '#6f6' : '#fc6');
     this.text(`${h.view}  ${h.inputSource}`, pad, pad + line * 2, 'left', 14, '#ccc');
 
     // top-center: lap timer
     if (h.raceStarted) {
-      this.text(`${tr('hudLap')} ${h.laps + 1}  ${fmtTime(h.lapTime)}`, W / 2, pad, 'center', 24);
-      const sub = `${tr('hudLast')} ${h.lastLap !== undefined ? fmtTime(h.lastLap) : '--:--.--'}   ${tr('hudBest')} ${fmtTime(h.bestLap)}`;
+      this.text(`LAP ${h.laps + 1}  ${fmtTime(h.lapTime)}`, W / 2, pad, 'center', 24);
+      const sub = `LAST ${h.lastLap !== undefined ? fmtTime(h.lastLap) : '--:--.--'}   BEST ${fmtTime(h.bestLap)}`;
       this.text(sub, W / 2, pad + line, 'center', 16, '#ddd');
     } else {
-      this.text(h.nextGate ? tr('practiceGate') : tr('startGate'), W / 2, pad, 'center', 20, '#ddd');
-      if (isFinite(h.bestLap)) this.text(`${tr('hudBest')} ${fmtTime(h.bestLap)}`, W / 2, pad + line, 'center', 16, '#ddd');
+      this.text(h.nextGate ? 'PRACTICE - START AT GATE 1' : 'PASS GATE 1 TO START', W / 2, pad, 'center', 20, '#ddd');
+      if (isFinite(h.bestLap)) this.text(`BEST ${fmtTime(h.bestLap)}`, W / 2, pad + line, 'center', 16, '#ddd');
     }
-    this.text(`${tr('hudGate')} ${h.nextGate + 1}/${h.gateCount}`, W / 2, pad + line * 2, 'center', 16, '#6f6');
+    this.text(`GATE ${h.nextGate + 1}/${h.gateCount}`, W / 2, pad + line * 2, 'center', 16, '#6f6');
     if (h.gateDirection !== null) {
       const x = Math.cos(h.gateDirection), y = Math.sin(h.gateDirection);
       // Inset an ellipse to keep the cue clear of the telemetry in the corners.
@@ -335,9 +336,9 @@ export class Hud {
         }
       }
       // warnings: mAh alarm first (land with margin), then the voltage ones (protect the pack)
-      if (cell < BATT_MIN_CELL) this.text(tr('landNow'), W / 2, H / 2 + 34 * k, 'center', 30, blink ? '#f44' : '#fff');
-      else if (low) this.text(tr('lowBattery'), W - pad, pad + line * row++, 'right', 16, blink ? '#f44' : '#fff');
-      if (h.capAlarm && cell >= BATT_MIN_CELL) this.text(tr('landSoon'), W - pad, pad + line * row++, 'right', 16, blink ? '#fc6' : '#fff');
+      if (cell < BATT_MIN_CELL) this.text('LAND NOW', W / 2, H / 2 + 34 * k, 'center', 30, blink ? '#f44' : '#fff');
+      else if (low) this.text('LOW BATTERY', W - pad, pad + line * row++, 'right', 16, blink ? '#f44' : '#fff');
+      if (h.capAlarm && cell >= BATT_MIN_CELL) this.text('LAND SOON', W - pad, pad + line * row++, 'right', 16, blink ? '#fc6' : '#fff');
     } else {
       this.text('BATT ∞', W - pad, pad, 'right', 18);
     }
@@ -375,13 +376,13 @@ export class Hud {
 
     // center messages
     if (h.turtle) {
-      this.text(tr('hudTurtle'), W / 2, H / 2 - 60 * k, 'center', 32, '#fc6');
+      this.text('TURTLE MODE', W / 2, H / 2 - 60 * k, 'center', 32, '#fc6');
       this.text(h.turtle, W / 2, H / 2 - 24 * k, 'center', 18);
     } else if (h.crashed) {
-      this.text(tr('hudCrashed'), W / 2, H / 2 - 60 * k, 'center', 40, '#f55');
+      this.text('CRASHED', W / 2, H / 2 - 60 * k, 'center', 40, '#f55');
       this.text(h.crashHint, W / 2, H / 2 - 20 * k, 'center', 18);
     } else if (h.needThrottleDown) {
-      this.text(tr('lowerThrottle'), W / 2, H / 2 - 50 * k, 'center', 22, blink ? '#fc6' : '#fff');
+      this.text('LOWER THROTTLE TO ARM', W / 2, H / 2 - 50 * k, 'center', 22, blink ? '#fc6' : '#fff');
     }
     // high enough that the labels stay clear of the hint bar at the bottom of the page
     if (h.sticks) this.drawSticks(h.sticks, W / 2, H - pad - 100 * k);
