@@ -1364,7 +1364,7 @@ export class SettingsUI {
     try {
       // written by the build, made up by the dev server (see vite.config.ts); were it missing, the
       // deployed site would answer with index.html
-      const res = await fetch('./third-party-licenses.txt');
+      const res = await fetch('/third-party-licenses.txt');
       if (!res.ok || !res.headers.get('Content-Type')?.startsWith('text/plain')) throw new Error('no license file');
       this.licensesEl.textContent = await res.text();
       this.licensesLoaded = true;

@@ -27,7 +27,7 @@ function devLicenses(): Plugin {
 }
 
 export default defineConfig({
-  base: './',
+  base: '/',
   plugins: [devLicenses()],
   build: {
     target: 'es2022',
