@@ -14,6 +14,7 @@ export const footway = 3.6;
 export const blocks: Block[] = [];
 export const skyline: SceneryBox[] = [];
 const buildings: SceneryBox[] = [];
+let parkingSite!: Block & { block: Block };
 const rng = seededRng(483);
 
 function lot(x0: number, x1: number, z0: number, z1: number, h: number, type: 'tower' | 'garage' | 'distant' = 'tower') {
@@ -47,7 +48,12 @@ function subdivide(block: Block, local: boolean) {
     // A service alley separates the backs of the two street frontages.
     const streetWall = a === -21;
     const height = () => 4.5 + 3.5 * (4 + Math.floor(rng() * (streetWall ? 17 : 12)));
-    lot(west, split - 1.5, a, b, height());
+    // Leave the corner between the west avenue and the north cross street
+    // open, keeping the same parcel divisions on the rest of the block.
+    const westHeight = height();
+    if (west < 0 && east > 0 && b === -24) {
+      parkingSite = { block, west, east: split - 1.5, north: a, south: b };
+    } else lot(west, split - 1.5, a, b, westHeight);
     lot(split + 1.5, east, a, b, height());
   }
 }
@@ -68,6 +74,20 @@ for (let i = 1; i < avenues.length; i++) for (let j = 1; j < streets.length; j++
 export const plaza = blocks.find(b => b.east === branch.at - branch.half)!;
 export const carPark = buildings.find(b => b.mat === 'garage')!;
 export const driveway = { x: carPark.x - 3, width: 5.3, z: carPark.z - carPark.d / 2 };
+
+/** Two ranks face a common manoeuvring aisle. Keep the east end clear
+ * for the turn from the lowered kerb on the north street. */
+function planParking(site: typeof parkingSite) {
+  const entry = { x: site.east - 3, width: 5.3, z: site.north };
+  const bayWidth = 2.62, depth = 5.1, start = site.west + .55;
+  const count = Math.floor((entry.x - entry.width / 2 - start) / bayWidth);
+  const rows = [
+    { z: site.north + .3 + depth/2, dir: 1, cars: new Map([[1, 0xd7dae1], [4, 0x385674]]) },
+    { z: site.south - .3 - depth/2, dir: -1, cars: new Map([[0, 0x324560], [3, 0xb8babe]]) },
+  ];
+  return { ...site, entry, bayWidth, depth, start, count, rows };
+}
+export const surfaceParking = planParking(parkingSite);
 
 /** Along the 2 m chamfers the carriageway extends up to the diagonal kerb. */
 export function onFootway(x: number, z: number) {

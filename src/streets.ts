@@ -1,4 +1,4 @@
-import { avenues, blocks, branch, carPark, driveway, plaza, streets, type Street } from './cityPlan';
+import { avenues, blocks, branch, carPark, driveway, plaza, streets, surfaceParking, type Street } from './cityPlan';
 import { Batch } from './geometry';
 
 const paint = '#b9bbc3';
@@ -130,7 +130,7 @@ export function parkedCar(detail: Batch, light: Batch, x: number, y: number, z: 
   detail.box(x, y+1.21, z-dir*.18, 1.61, .55, 2.12, 0x233249);
   detail.box(x, y+1.51, z-dir*.18, 1.65, .075, 2.18, paint);
   for (const s of [-1, 1]) {
-    detail.box(x, y+1.205, z-dir*.18+s*1.24, 1.59, .094, .79, 0x30465b, s*.835);
+    detail.box(x, y+1.205, z-dir*.18+s*1.24, 1.59, .094, .79, 0x30465b, 0, s*.835);
     detail.box(x+s*.812, y+1.235, z-dir*.26, .047, .51, .11, paint);
     detail.box(x+s*.928, y+1.035, z+dir*.9, .22, .113, .18, paint);
     for (const end of [-1, 1]) {
@@ -142,11 +142,58 @@ export function parkedCar(detail: Batch, light: Batch, x: number, y: number, z: 
   }
 }
 
+/** A lit P facing the street. The sign and its lettering share the existing
+ * street batches, including the opaque back and supporting post. */
+function parkingSign(detail: Batch, light: Batch, x: number, z: number, yaw: number) {
+  const y = 3.54;
+  detail.cylinder(x, 1.51, z, .075, 2.72, 0x76829a);
+  detail.box(x, y, z, 1.58, 1.58, .18, 0x293248, yaw);
+  const face = (u: number, v: number, w: number, h: number, offset: number, color: number) => {
+    light.box(x + Math.cos(yaw)*u + Math.sin(yaw)*offset, y+v,
+      z - Math.sin(yaw)*u + Math.cos(yaw)*offset, w, h, .033, color, yaw);
+  };
+  face(0, 0, 1.48, 1.48, .094, 0x1555cb);
+  face(-.285, 0, .19, 1.06, .134, 0xfff8df);
+  for (const v of [.435, -.075]) face(.09, v, .56, .19, .134, 0xfff8df);
+  face(.275, .18, .19, .32, .134, 0xfff8df);
+}
+
+function addParking(detail: Batch, light: Batch) {
+  const { west, east, north, south, start, bayWidth, depth, count, rows } = surfaceParking;
+  const midX = (west+east)/2, midZ = (north+south)/2, y = .18;
+  // Cap the raised block, with a 2 cm lip above the surrounding footway.
+  detail.box(midX, y-.03, midZ, east-west, .06, south-north, 0x434958);
+  detail.box(west+.1, y+.21, midZ, .2, .42, south-north, 0x818898);
+  detail.box(east-.09, y+.18, midZ, .18, .36, south-north, 0x818898);
+  for (const { z, dir, cars } of rows) {
+    const rear = z - dir*depth/2;
+    detail.box(start+bayWidth*count/2, y+.18, rear-dir*.15, bayWidth*count+.55, .36, .22, 0x9199a9);
+    for (let i = 0; i <= count; i++) {
+      const edge = start + i*bayWidth;
+      light.pavementMark(edge, z, .11, depth, 0xb6bcc6, 0, y+.015);
+      if (i === count) continue;
+      const x = edge + bayWidth/2;
+      detail.box(x, y+.062, rear+dir*.59, 1.67, .124, .18, 0xa6a9af);
+      const color = cars.get(i);
+      if (color !== undefined) parkedCar(detail, light, x, y, z, dir, color);
+    }
+  }
+  parkingSign(detail, light, west+.32, midZ, -Math.PI/2);
+  parkingSign(detail, light, start+bayWidth*count-.12, north+.26, Math.PI);
+  // Pay station and protective bollards at the blind end of the drive.
+  const x = east-2.3, z = south-1;
+  detail.box(x, y+1, z, .93, 2, .68, 0xe4a532);
+  light.box(x, y+1.33, z-.35, .65, .43, .04, 0x7edfff);
+  detail.box(x, y+2.08, z-.1, 1.24, .16, 1.11, 0x414958);
+  for (const side of [-1, 1]) detail.cylinder(x+side*.89, y+.38, z-.55, .083, .76, 0xeab747);
+}
+
 export function addStreets(detail: Batch, light: Batch) {
   for (const b of blocks) {
     const { west, east, north, south } = b;
     const entrance = west < carPark.x && east > carPark.x && north < carPark.z && south > carPark.z;
-    detail.pavement((west + east)/2, (north + south)/2, east - west, south - north, 0x8589a0, entrance ? driveway : undefined);
+    const ramp = entrance ? driveway : b === surfaceParking.block ? surfaceParking.entry : undefined;
+    detail.pavement((west + east)/2, (north + south)/2, east - west, south - north, 0x8589a0, ramp);
     // Tactile paving follows the clear path between shopfronts and kerb fixtures.
     for (const x of [west+1.52, east-1.52]) {
       detail.box(x, .171, (north+south)/2, .31, .022, south-north-4.8, 0xd7aa57);
@@ -161,12 +208,11 @@ export function addStreets(detail: Batch, light: Batch) {
       }
     }
   }
+  addParking(detail, light);
   for (const a of avenues.filter(a => Math.abs(a.at) === 36)) {
     for (const side of [-1, 1]) {
       const edge = a.at + side * (a.half + .72);
       for (const z of [-80, -25, 2]) tree(detail, edge, z, .92);
-      parkedCar(detail, light, a.at + side * (a.half - 1.39), 0, side < 0 ? -29 : -19, -side,
-        side < 0 ? 0xd7dae1 : 0x385674);
     }
   }
   // A pocket park on the narrow island instead of an unbuildable tower.

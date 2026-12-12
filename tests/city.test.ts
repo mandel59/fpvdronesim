@@ -1,10 +1,48 @@
 import { describe, expect, it } from 'vitest';
-import { avenues, blocks, branch, carPark, cityBuildings, footway, onFootway, skyline, streets } from '../src/cityPlan';
+import { Group, Raycaster, Vector3 } from 'three';
+import { avenues, blocks, branch, carPark, cityBuildings, footway, onFootway, skyline, streets, surfaceParking } from '../src/cityPlan';
 import { courseById } from '../src/courses';
-import { lamps } from '../src/streets';
+import { Batch } from '../src/geometry';
+import { addStreets, lamps } from '../src/streets';
 
 describe('night city plan', () => {
   const buildings = cityBuildings().filter(b => b.mat !== 'deck');
+  it('fits the parking bays and drive in a vacant plot behind the footway', () => {
+    const { block, west, east, north, south, entry, bayWidth, start, count, depth, rows } = surfaceParking;
+    expect(west - block.west).toBeCloseTo(footway);
+    expect(north - block.north).toBeCloseTo(footway);
+    for (const b of buildings) {
+      expect(b.x+b.w/2 <= west || b.x-b.w/2 >= east || b.z+b.d/2 <= north || b.z-b.d/2 >= south).toBe(true);
+    }
+    expect(rows[1].z - rows[0].z - depth).toBeGreaterThan(6);
+    expect(entry.x - entry.width/2).toBeGreaterThan(start + count*bayWidth);
+    expect(entry.x + entry.width/2).toBeLessThan(east);
+    expect(lamps.some(l => Math.abs(l.x-entry.x) < entry.width/2+.2 && l.z >= block.north && l.z < north)).toBe(false);
+  });
+
+  it('moves all four kerbside cars into marked bays with clear access from the north', () => {
+    const detail = new Batch();
+    addStreets(detail, new Batch());
+    const mesh = detail.build(new Group());
+    const height = (x: number, z: number) =>
+      new Raycaster(new Vector3(x, 2.5, z), new Vector3(0,-1,0)).intersectObject(mesh)[0]?.point.y ?? 0;
+    for (const x of [-36, 36]) {
+      expect(height(x-7.11, -29)).toBe(0);
+      expect(height(x+7.11, -19)).toBe(0);
+    }
+    const { start, count, bayWidth, entry, rows, block } = surfaceParking;
+    const aisle = (rows[0].z + rows[1].z)/2;
+    expect(height(entry.x, block.north+.5)).toBeLessThan(.06);
+    for (let z = block.north; z < aisle; z += .5) expect(height(entry.x, z)).toBeLessThan(.21);
+    expect(rows.reduce((sum, r) => sum + r.cars.size, 0)).toBe(4);
+    for (const { z, cars } of rows) for (const bay of cars.keys()) {
+      expect(bay).toBeLessThan(count);
+      const x = start + (bay+.5)*bayWidth;
+      expect(height(x, z)).toBeGreaterThan(1.6);
+      expect(height(x, aisle)).toBeCloseTo(.18);
+    }
+  });
+
   it('keeps every plot, including the skyline, off the roads and footways', () => {
     for (const b of [...buildings, ...skyline]) {
       const cross = b.z + b.d/2 > branch.start && b.z - b.d/2 < branch.end;

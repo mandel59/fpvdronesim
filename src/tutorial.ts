@@ -1,4 +1,5 @@
 import { Vector3 } from 'three';
+import { icon, keycap } from './uiElements';
 import type { Action, InputManager } from './input';
 import { hoverThrottle, type Quad } from './quad';
 import type { RaceTracker } from './race';
@@ -427,10 +428,11 @@ export class Tutorial {
     this.welcome.className = 'hidden';
     this.welcome.innerHTML = `
       <div class="panel">
-        <h1>FPV Drone Sim へようこそ</h1>
+        <h1 class="panel-title">FPV Drone Sim へようこそ</h1>
         <p class="hint">はじめての方は、チュートリアルの「アングル編」で基本操作を練習しましょう。アングルモードに慣れている方は「アクロ編」から始められます。<br><span class="w-later"></span></p>
         <div class="footer"><button class="w-skip"></button><span><button class="w-demo"></button> <button class="w-acro"></button> <button class="w-start primary"></button></span></div>
       </div>`;
+    this.welcome.querySelector('h1')!.prepend(icon('quad'));
     document.body.append(this.welcome);
     (this.welcome.querySelector('.w-start') as HTMLElement).addEventListener('click', () => this.start('angle'));
     (this.welcome.querySelector('.w-acro') as HTMLElement).addEventListener('click', () => this.start('acro'));
@@ -458,10 +460,10 @@ export class Tutorial {
     if (key === this.welcomeKey) return;
     this.welcomeKey = key;
     const q = (s: string) => this.welcome.querySelector(s) as HTMLElement;
-    q('.w-start').textContent = `アングル編から始める (${n.next})`;
+    q('.w-start').replaceChildren(keycap(n.next), 'アングル編から始める');
     q('.w-acro').textContent = 'アクロ編';
-    q('.w-skip').textContent = `スキップ (${n.cancel})`;
-    q('.w-demo').textContent = `デモを見る (${n.demo})`;
+    q('.w-skip').replaceChildren(keycap(n.cancel), 'スキップ');
+    q('.w-demo').replaceChildren(keycap(n.demo), 'デモを見る');
     q('.w-later').textContent = `あとからでも ${n.tutorial} や設定メニューの「ヘルプ」タブでいつでも始められます。`;
   }
 
@@ -614,11 +616,10 @@ export class Tutorial {
     this.tipEl.classList.toggle('hidden', !st.tip);
     this.bar.parentElement!.classList.toggle('hidden', !!st.info);
     this.nextEl.classList.toggle('hidden', !st.info);
-    this.nextEl.textContent = st.nextCourse
-      ? `${TUTORIAL_COURSES[st.nextCourse].name}へ進む (${n.next})`
-      : this.index === this.steps.length - 1
-        ? `フリーフライトへ (${n.next})`
-        : `次へ (${n.next})`;
+    const next = st.nextCourse
+      ? `${TUTORIAL_COURSES[st.nextCourse].name}へ進む`
+      : this.index === this.steps.length - 1 ? 'フリーフライトへ' : '次へ';
+    this.nextEl.replaceChildren(keycap(n.next), next);
     this.panel.classList.remove('done');
   }
 

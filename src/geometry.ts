@@ -64,9 +64,9 @@ export class Batch {
     this.append(cube, tint, 0.24);
   }
 
-  pavementMark(x: number, z: number, width: number, depth: number, tint: number, yaw = 0) {
+  pavementMark(x: number, z: number, width: number, depth: number, tint: number, yaw = 0, y = .006) {
     this.rot.setFromAxisAngle(unit, yaw);
-    this.pos.set(x, .006, z);
+    this.pos.set(x, y, z);
     this.scale.set(width, 1, depth);
     this.append(paint, tint);
   }

@@ -1,4 +1,6 @@
-import { COURSES, courseById, DEFAULT_COURSE_ID, lapLength } from './courses';
+import { COURSES, courseById, DEFAULT_COURSE_ID } from './courses';
+import { CoursePreview } from './coursePreview';
+import { icon, keycap, type IconName } from './uiElements';
 import { compassName } from './wind';
 import { storage } from './storage';
 import { GATE_SIZES } from './track';
@@ -6,7 +8,6 @@ import { GATE_SIZES } from './track';
 /** Labels for the gate size choices. */
 const GATE_NOTE: Record<number, string> = { 1.5: '（実機の標準・MultiGP 5 ft）', 1.8: '（従来の大きさ）', 2.4: '（大・既定）', 3: '（特大）' };
 import { applyPreset, matchingPreset, PRESETS } from './presets';
-import { fmtTime } from './hud';
 import { airDensityRatio, hoverThrottle } from './quad';
 import { Calibration, type InputManager } from './input';
 import { actualRate } from './rates';
@@ -88,9 +89,7 @@ function plotCurve(c: HTMLCanvasElement, f: (x: number) => number, o: PlotOption
   const W = c.width, H = c.height;
   const px = (x: number) => plotX(c, x), py = (y: number) => plotY(c, y);
   g.clearRect(0, 0, W, H);
-  g.fillStyle = '#111a';
-  g.fillRect(0, 0, W, H);
-  g.strokeStyle = '#444';
+  g.strokeStyle = '#2c4157';
   g.lineWidth = 1;
   g.beginPath();
   for (let i = 0; i <= 4; i++) {
@@ -100,14 +99,14 @@ function plotCurve(c: HTMLCanvasElement, f: (x: number) => number, o: PlotOption
     g.lineTo(px(1), py(i / 4));
   }
   g.stroke();
-  g.strokeStyle = '#666';
+  g.strokeStyle = '#617e97';
   g.setLineDash([2, 4]);
   g.beginPath();
   g.moveTo(px(0), py(0));
   g.lineTo(px(1), py(1));
   g.stroke();
   if (o.hline) {
-    g.strokeStyle = '#fc6';
+    g.strokeStyle = '#ffca73';
     g.setLineDash([6, 4]);
     g.beginPath();
     g.moveTo(px(0), py(o.hline.y));
@@ -115,7 +114,7 @@ function plotCurve(c: HTMLCanvasElement, f: (x: number) => number, o: PlotOption
     g.stroke();
   }
   if (o.vline) {
-    g.strokeStyle = '#fc6';
+    g.strokeStyle = '#ffca73';
     g.setLineDash([2, 3]);
     g.beginPath();
     g.moveTo(px(o.vline.x), py(0));
@@ -134,7 +133,7 @@ function plotCurve(c: HTMLCanvasElement, f: (x: number) => number, o: PlotOption
     }
     g.stroke();
   }
-  g.strokeStyle = '#4fd1ff';
+  g.strokeStyle = '#74e2f2';
   g.lineWidth = 2;
   g.beginPath();
   for (let i = 0; i <= 200; i++) {
@@ -150,7 +149,7 @@ function plotCurve(c: HTMLCanvasElement, f: (x: number) => number, o: PlotOption
     g.stroke();
   }
   for (const p of o.points ?? []) {
-    g.fillStyle = '#4fd1ff';
+    g.fillStyle = '#74e2f2';
     g.fillRect(px(p.x) - 5, py(p.y) - 5, 10, 10);
   }
   if (o.live !== undefined) {
@@ -160,21 +159,21 @@ function plotCurve(c: HTMLCanvasElement, f: (x: number) => number, o: PlotOption
     g.fill();
   }
   g.font = '12px sans-serif';
-  g.fillStyle = '#ccc';
+  g.fillStyle = '#c9d8e9';
   g.fillText(o.yLabel, 12, 20);
   g.textAlign = 'right';
   g.fillText(o.xLabel, W - 12, H - 14);
   g.textAlign = 'left';
   if (o.mid) {
-    g.fillStyle = '#4fd1ff';
+    g.fillStyle = '#74e2f2';
     g.fillText('○ 中点', 12, 36);
   }
   if (o.hline) {
-    g.fillStyle = '#fc6';
+    g.fillStyle = '#ffca73';
     g.fillText(o.hline.label, 12, py(o.hline.y) - 6);
   }
   if (o.vline) {
-    g.fillStyle = '#fc6';
+    g.fillStyle = '#ffca73';
     g.fillText(o.vline.label, px(o.vline.x) + 6, py(0.04));
   }
   (o.extra ?? []).forEach((e, i) => {
@@ -294,7 +293,7 @@ export class SettingsUI {
     fmt = (v: number) => String(v),
     def?: () => number,
   ): HTMLElement {
-    const input = el('input', { type: 'range', min: String(min), max: String(max), step: String(step) });
+    const input = el('input', { type: 'range', ariaLabel: label, min: String(min), max: String(max), step: String(step) });
     const val = el('span', { className: 'val' });
     const refresh = () => {
       input.value = String(get());
@@ -311,7 +310,7 @@ export class SettingsUI {
   }
 
   private checkbox(label: string, get: () => boolean, set: (v: boolean) => void, def?: () => boolean): HTMLElement {
-    const input = el('input', { type: 'checkbox' });
+    const input = el('input', { type: 'checkbox', ariaLabel: label });
     this.refreshers.push(() => (input.checked = get()));
     input.addEventListener('change', () => {
       set(input.checked);
@@ -325,7 +324,7 @@ export class SettingsUI {
   }
 
   private select<T extends string>(label: string, options: [T, string][], get: () => T, set: (v: T) => void, def?: () => T): HTMLElement {
-    const sel = el('select');
+    const sel = el('select', { ariaLabel: label });
     for (const [v, t] of options) sel.append(el('option', { value: v, textContent: t }));
     this.refreshers.push(() => (sel.value = get()));
     sel.addEventListener('change', () => {
@@ -355,38 +354,40 @@ export class SettingsUI {
 
   // ---------------------------------------------------------------- layout
   private build(): void {
-    const tabs: [string, HTMLElement][] = [
-      ['操作', this.buildControls()],
-      ['スロットル', this.buildThrottle()],
-      ['レート', this.buildRates()],
-      ['機体', this.buildQuad()],
-      ['コース', this.buildCourse()],
-      ['シミュレーション', this.buildSim()],
-      ['映像', this.buildVideo()],
-      ['画面表示', this.buildOsd()],
-      ['ヘルプ', this.buildHelp()],
-      ['アプリ情報', this.buildAbout()],
+    const tabs: [string, IconName, HTMLElement][] = [
+      ['操作', 'controls', this.buildControls()],
+      ['スロットル', 'throttle', this.buildThrottle()],
+      ['レート', 'rates', this.buildRates()],
+      ['機体', 'quad', this.buildQuad()],
+      ['コース', 'course', this.buildCourse()],
+      ['シミュレーション', 'sim', this.buildSim()],
+      ['映像', 'video', this.buildVideo()],
+      ['画面表示', 'osd', this.buildOsd()],
+      ['ヘルプ', 'help', this.buildHelp()],
+      ['アプリ情報', 'info', this.buildAbout()],
     ];
     const bar = el('div', { className: 'tabs' });
     const body = el('div', { className: 'tabbody' });
-    tabs.forEach(([name, page], i) => {
+    tabs.forEach(([name, glyph, page], i) => {
       const b = this.button(name, () => {
-        bar.querySelectorAll('button').forEach((x) => x.classList.remove('active'));
-        b.classList.add('active');
+        bar.querySelectorAll('button').forEach(x => x.ariaPressed = String(x === b));
         body.querySelectorAll('.page').forEach((p) => p.classList.add('hidden'));
         page.classList.remove('hidden');
         body.scrollTop = 0;
         if (name === 'レート') this.drawRates();
         if (name === 'アプリ情報') void this.loadLicenses();
       });
-      if (i === 0) b.classList.add('active');
-      else page.classList.add('hidden');
+      b.prepend(icon(glyph));
+      b.ariaPressed = String(i === 0);
+      if (i !== 0) page.classList.add('hidden');
       page.classList.add('page');
       bar.append(b);
       body.append(page);
     });
     const storageWarning = el('span', { className: 'hint warn', textContent: '保存に失敗しました。未保存の変更はこのページを閉じると失われます。' });
     this.live.push(() => storageWarning.classList.toggle('hidden', storage.persistent));
+    const close = this.button('閉じる', () => this.toggle(false), 'primary');
+    close.prepend(keycap('Esc'));
     const footer = el('div', { className: 'footer' }, [
       this.button('すべて初期化', () => {
         if (!confirm('すべての設定を初期値に戻しますか？')) return;
@@ -402,9 +403,10 @@ export class SettingsUI {
         this.changed();
       }),
       storageWarning,
-      this.button('閉じる (Esc)', () => this.toggle(false), 'primary'),
+      close,
     ]);
-    const panel = el('div', { className: 'panel' }, [el('h1', { textContent: 'FPV Drone Sim 設定' }), bar, body, footer]);
+    const title = el('h1', { className: 'panel-title' }, [icon('settings'), '設定']);
+    const panel = el('div', { className: 'panel' }, [title, bar, body, footer]);
     this.root.append(panel);
   }
 
@@ -415,7 +417,7 @@ export class SettingsUI {
 
   private buildControls(): HTMLElement {
     const page = el('div');
-    this.padSelect = el('select');
+    this.padSelect = el('select', { ariaLabel: 'デバイス' });
     this.padSelect.addEventListener('change', () => {
       this.s.input.gamepadIndex = parseInt(this.padSelect.value, 10);
       this.changed();
@@ -434,7 +436,7 @@ export class SettingsUI {
     });
     page.append(devInfo);
 
-    const presets = el('div', { className: 'row' }, [el('label', { textContent: 'プリセット' })]);
+    const presets = el('div', { className: 'row presets' }, [el('label', { textContent: 'プリセット' })]);
     for (const p of Object.values(INPUT_PRESETS)) {
       presets.append(
         this.button(p.label, () => {
@@ -970,9 +972,7 @@ export class SettingsUI {
     const px = (x: number) => m + x * (W - 2 * m);
     const py = (y: number) => H - m - (y / maxR) * (H - 2 * m);
     g.clearRect(0, 0, W, H);
-    g.fillStyle = '#111a';
-    g.fillRect(0, 0, W, H);
-    g.strokeStyle = '#444';
+    g.strokeStyle = '#2c4157';
     g.lineWidth = 1;
     g.beginPath();
     for (let i = 0; i <= 4; i++) {
@@ -982,7 +982,7 @@ export class SettingsUI {
       g.lineTo(px(1), py((maxR * i) / 4));
     }
     g.stroke();
-    const axes: [keyof Settings['rates'], string, string][] = [['roll', '#f66', 'ロール'], ['pitch', '#6f6', 'ピッチ'], ['yaw', '#69f', 'ヨー']];
+    const axes: [keyof Settings['rates'], string, string][] = [['roll', '#ff8186', 'ロール'], ['pitch', '#76e7b3', 'ピッチ'], ['yaw', '#80b6ff', 'ヨー']];
     const composite = (ax: keyof Settings['rates'], x: number) => actualRate(tx ? txExpo(x, tx.expo[ax]) : x, rates[ax]);
     axes.forEach(([ax, col, name], k) => {
       const curve = (f: (x: number) => number, dash: number[]) => {
@@ -1013,7 +1013,7 @@ export class SettingsUI {
       g.font = '12px sans-serif';
       g.fillText(`${name} 最大 ${Math.round(composite(ax, 1))}°/s`, 12, 36 + k * 16);
     });
-    g.fillStyle = '#ccc';
+    g.fillStyle = '#c9d8e9';
     g.font = '12px sans-serif';
     g.fillText(`${maxR}°/s`, 12, 18);
     g.textAlign = 'right';
@@ -1208,23 +1208,19 @@ export class SettingsUI {
       }),
     );
     const info = el('table', { className: 'help' });
-    page.append(info);
+    const preview = new CoursePreview();
+    page.append(preview.element, info);
     this.refreshers.push(() => {
       const c = courseById(this.s.courseId);
-      const best = this.bestLap(c.id);
+      preview.update(c, this.bestLap(c.id));
       const rows: [string, string][] = [
-        ['名前', c.name],
-        ['説明', c.description],
         ['標高', `${c.elevation} m（空気の密度 海面の ${Math.round(airDensityRatio(c.elevation) * 100)}%）`],
         ['風', `${compassName(c.wind.from)}から ${c.wind.speed} m/s（高さ 10 m、シミュレーションタブで変更できます）`],
         ['地面', c.scenery === 'stream' ? '砂利と水面（接地判定は砂地と共通）'
           : c.surface === 'sand' ? '砂地'
           : c.surface === 'grass' ? '草地（低く飛ぶとアームやプロペラが草に引っかかる）'
           : '舗装（草の抵抗がないので、接地すると草地より滑りやすい）'],
-        ['ゲート数', `${c.gates.length}（開口 ${this.s.sim.gateSize} m 角）`],
-        ['1 周の距離', `約 ${Math.round(lapLength(c))} m（ゲートを結んだ長さ）`],
         ['最も高いゲート', `下端 ${Math.max(...c.gates.map((g) => g.bottom))} m`],
-        ['ベストラップ', isFinite(best) ? fmtTime(best) : 'まだ記録がありません'],
       ];
       info.replaceChildren(...rows.map(([k, v]) => el('tr', {}, [el('td', { textContent: k }), el('td', { textContent: v })])));
     });
@@ -1336,9 +1332,10 @@ export class SettingsUI {
     ];
     const tutBtn = this.button('チュートリアル：アングル編', () => this.onStartTutorial('angle'), 'primary');
     const acroBtn = this.button('チュートリアル：アクロ編', () => this.onStartTutorial('acro'));
-    const demoBtn = this.button('デモを見る (G)', () => this.onStartDemo());
+    const demoBtn = this.button('デモを見る', () => this.onStartDemo());
+    demoBtn.prepend(keycap('G'));
     const t = el('table', { className: 'help' });
-    for (const [k, v] of rows) t.append(el('tr', {}, [el('td', {}, [el('kbd', { textContent: k })]), el('td', { textContent: v })]));
+    for (const [k, v] of rows) t.append(el('tr', {}, [el('td', {}, [keycap(k)]), el('td', { textContent: v })]));
     return el('div', {}, [
       el('div', { className: 'row' }, [tutBtn, acroBtn, demoBtn]),
       t,

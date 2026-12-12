@@ -8,6 +8,7 @@ import { DemoMode } from './demo';
 import { createDroneModel } from './droneModel';
 import { fmtTime, Hud } from './hud';
 import { InputManager } from './input';
+import { keycap } from './uiElements';
 import { PauseMenu } from './pause';
 import { flightDelta, FrameStats } from './frames';
 import { Quad } from './quad';
@@ -489,28 +490,48 @@ function updateCameras(dt: number): THREE.Camera {
   return extCam;
 }
 
-const hintEl = document.getElementById('hint')!;
-const KEYBOARD_HINT = hintEl.textContent ?? '';
-const HINT_ACTIONS: [ButtonAction, string][] = [
-  ['tutorial', 'チュートリアル'],
-  ['demo', 'デモ'],
-  ['menu', '設定'],
-  ['pause', 'ポーズ・コース選択'],
-  ['reset', 'リセット'],
-  ['mode', 'モード'],
-  ['view', '視点'],
+const HINT_ACTIONS: [ButtonAction, string, string][] = [
+  ['pause', 'P', 'ポーズ・コース選択'],
+  ['menu', 'Esc', '設定'],
+  ['reset', 'R', 'リセット'],
+  ['tutorial', 'T', 'チュートリアル'],
+  ['demo', 'G', 'デモ'],
+  ['mode', 'M', 'モード'],
+  ['view', 'C', '視点'],
 ];
-/** Bottom hint line: keyboard keys, or the assigned buttons of the active controller. */
+const hintEl = document.createElement('div');
+hintEl.id = 'hint';
+let hintDevice: string | null | undefined;
+
+/** Mount only after rendering the first flight frame. Bindings may change
+ * in settings, but a steady flight needs no DOM updates. */
 function updateHint(): void {
-  const pad = input.source === 'gamepad' ? input.getGamepad() : null;
-  let text = KEYBOARD_HINT;
-  if (pad) {
-    const p = input.profileFor(pad);
-    const name = (i: number) => (pad.mapping === 'standard' && STD_BUTTON_NAMES[i]) || `ボタン${i}`;
-    const parts = HINT_ACTIONS.filter(([a]) => p.buttons[a] >= 0).map(([a, label]) => `${name(p.buttons[a])}: ${label}`);
-    text = parts.length ? parts.join(' / ') : 'ボタン未割り当て — Esc の設定メニューで割り当てできます';
+  if (ui.open) {
+    hintDevice = undefined;
+    return;
   }
-  if (hintEl.textContent !== text) hintEl.textContent = text;
+  const device = input.source === 'gamepad' ? input.gamepadName : null;
+  if (device === hintDevice) return;
+  hintDevice = device;
+  const pad = device !== null ? input.getGamepad() : null;
+  const bindings = pad && input.profileFor(pad).buttons;
+  const add = (key: string, label: string) => {
+    const item = document.createElement('span');
+    item.append(keycap(key), label);
+    hintEl.append(item);
+  };
+  hintEl.replaceChildren();
+  for (const [action, key, label] of HINT_ACTIONS) {
+    if (bindings && bindings[action] < 0) continue;
+    add(control(action, key), label);
+  }
+  if (!pad) {
+    add('W S', 'スロットル');
+    add('A D', 'ヨー');
+    add('← ↑ ↓ →', 'ピッチ・ロール');
+  }
+  if (!hintEl.childElementCount) add('Esc', '設定でボタンを割り当て');
+  if (!hintEl.isConnected) document.body.append(hintEl);
 }
 
 /**
@@ -600,7 +621,6 @@ function frame(now: number): void {
 
   input.update(dt);
   ui.update();
-  updateHint();
   const running = input.flightEnabled();
   if (running) demo.update();
 
@@ -630,6 +650,7 @@ function frame(now: number): void {
 
   // Keep polling controllers and drawing HUD alerts while reusing the paused 3D image.
   if (running || renderDirty || lastView !== settings.sim.view) renderFlight(running ? dt : 0);
+  updateHint();
   wasRunning = running;
 
   // sound

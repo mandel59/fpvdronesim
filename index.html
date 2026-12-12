@@ -2,6 +2,7 @@
 <html lang="ja">
   <head>
     <meta charset="UTF-8" />
+    <meta name="color-scheme" content="dark" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>FPV Drone Sim</title>
   </head>
@@ -9,7 +10,6 @@
     <div id="app"></div>
     <div id="vignette"></div>
     <canvas id="hud"></canvas>
-    <div id="hint">P: ポーズ・コース選択 / T: チュートリアル / G: デモ / Esc: 設定 / R: リセット / M: モード / C: 視点 — W/S スロットル, A/D ヨー, 矢印 ピッチ・ロール</div>
     <nav id="pause-bar" aria-label="一時停止" hidden>
       <strong>一時停止</strong>
       <div id="pause-actions">
@@ -18,18 +18,12 @@
       </div>
       <span><kbd id="pause-direction"></kbd> 移動　<kbd class="pause-select"></kbd> 決定</span>
     </nav>
-    <dialog id="course-picker" aria-labelledby="pause-title">
-      <h2 id="pause-title">コース選択</h2>
+    <dialog id="course-picker" class="panel" aria-labelledby="pause-title">
+      <h2 id="pause-title" class="panel-title">コース選択</h2>
       <div class="pause-body">
         <div id="pause-choices"></div>
-        <section class="course-preview" aria-live="polite">
-          <svg aria-hidden="true"></svg>
-          <h3></h3>
-          <div class="course-stats"></div>
-          <p></p>
-        </section>
       </div>
-      <footer>
+      <footer class="footer">
         <span><kbd id="pause-move"></kbd> 移動</span>
         <span><kbd class="pause-select"></kbd> 決定</span>
         <button type="button" id="pause-back"><kbd></kbd> 戻る</button>
