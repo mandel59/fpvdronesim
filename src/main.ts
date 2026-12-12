@@ -41,7 +41,27 @@ const settings = loadSettings();
 // ---------------------------------------------------------------- renderer & scene
 // The FPV near plane is 2 cm from the lens. Keep centimetre-scale trim distinct
 // across the site without clipping the ground or gate when flying close to it.
-const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true, powerPreference: 'high-performance' });
+function createRenderer(): THREE.WebGLRenderer {
+  try {
+    return new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true, powerPreference: 'high-performance' });
+  } catch (error) {
+    const panel = document.createElement('section');
+    panel.className = 'panel graphics-error';
+    panel.setAttribute('role', 'alert');
+    const title = document.createElement('h1');
+    title.textContent = '3D 映像を表示できません';
+    const help = document.createElement('p');
+    help.textContent = 'WebGL 2 が必要です。ブラウザーのハードウェア アクセラレーションを有効にして再起動するか、別の対応ブラウザーをお試しください。';
+    const retry = document.createElement('button');
+    retry.className = 'primary';
+    retry.textContent = '再試行';
+    retry.onclick = () => location.reload();
+    panel.append(title, help, retry);
+    document.getElementById('app')!.replaceChildren(panel);
+    throw error;
+  }
+}
+const renderer = createRenderer();
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;

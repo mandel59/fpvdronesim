@@ -29,6 +29,15 @@
 html, body { margin: 0; height: 100%; overflow: hidden; }
 .hidden { display: none !important; }
 #app canvas { display: block; }
+.graphics-error {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  margin: auto;
+  height: fit-content;
+  padding-block: var(--space);
+}
+.graphics-error h1 { font-size: 20px; margin: 0; }
 #vignette, #hud { position: fixed; inset: 0; pointer-events: none; }
 #vignette { background: radial-gradient(ellipse at center, transparent 60%, #0007); }
 #hud { width: 100%; height: 100%; }
