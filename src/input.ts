@@ -2,6 +2,16 @@ import type { Sticks } from './controller';
 import { txExpo, txThrottle } from './transmitter';
 import { BUTTON_ACTIONS, CHANNELS, defaultProfileFor, saveSettings, type ButtonAction, type Channel, type InputProfile, type Settings } from './settings';
 
+/** A browser can expose the API but deny access through Permissions Policy. */
+export function connectedPads(): (Gamepad | null)[] {
+  try {
+    return navigator.getGamepads?.() ?? [];
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'SecurityError') return [];
+    throw error;
+  }
+}
+
 export type Action = ButtonAction;
 
 export type PauseCommand = 'up' | 'down' | 'select' | 'back' | 'resume';
@@ -128,8 +138,7 @@ export class InputManager {
   }
 
   getGamepad(): Gamepad | null {
-    if (!navigator.getGamepads) return null;
-    const pads = navigator.getGamepads();
+    const pads = connectedPads();
     const want = this.settings.input.gamepadIndex;
     if (want >= 0) return pads[want]?.connected ? pads[want] : null;
     for (const p of pads) if (p && p.connected) return p;
@@ -218,7 +227,7 @@ export class InputManager {
     const pad = this.settings.input.source === 'auto' ? this.getGamepad() : null;
     // Also detect a change between polls, including a replacement at the same index.
     if (this.padIndex >= 0 && (pad?.index !== this.padIndex || pad.id !== this.gamepadName)) {
-      if (navigator.getGamepads?.()[this.padIndex]?.id === this.gamepadName && !this.flightEnabled()) {
+      if (connectedPads()[this.padIndex]?.id === this.gamepadName && !this.flightEnabled()) {
         this.padIndex = -1; // deliberate selection in the menu
         this.kb.throttle = 0;
       } else this.loseDevice();

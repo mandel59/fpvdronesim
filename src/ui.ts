@@ -11,7 +11,7 @@ import { GATE_SIZES } from './track';
 const GATE_NOTE: Record<number, string> = { 1.5: '（実機の標準・MultiGP 5 ft）', 1.8: '（従来の大きさ）', 2.4: '（大・既定）', 3: '（特大）' };
 import { applyPreset, matchingPreset, PRESETS } from './presets';
 import { airDensityRatio, hoverThrottle } from './quad';
-import { Calibration, type InputManager } from './input';
+import { Calibration, connectedPads, type InputManager } from './input';
 import { actualRate } from './rates';
 import { fcThrottle, fcThrottleInverse, thrMidForMixer, type ThrottleLimitType } from './fc';
 import type { StabMode } from './stabilizer';
@@ -680,7 +680,7 @@ export class SettingsUI {
     const sel = this.padSelect;
     sel.innerHTML = '';
     sel.append(el('option', { value: '-1', textContent: '自動（最初のデバイス）' }));
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    const pads = connectedPads();
     for (const p of pads) if (p) sel.append(el('option', { value: String(p.index), textContent: `${p.index}: ${p.id}` }));
     const index = this.s.input.gamepadIndex;
     if (index >= 0 && !pads[index]) sel.append(el('option', { value: String(index), textContent: `${index}（未接続）` }));

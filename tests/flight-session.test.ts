@@ -32,6 +32,26 @@ function controls(pads: (Gamepad | null)[] = []) {
 }
 
 describe('settings input', () => {
+  it('keeps keyboard control when Permissions Policy blocks the gamepad API', () => {
+    const { input, key } = controls();
+    vi.stubGlobal('navigator', { getGamepads() { throw new DOMException('Denied', 'SecurityError'); } });
+    expect(input.getGamepad()).toBeNull();
+    key('KeyW');
+    input.update(.1);
+    expect(input.source).toBe('keyboard');
+    expect(input.sticks.throttle).toBeGreaterThan(0);
+  });
+
+  it('pauses for a lost pad if gamepad access is revoked during flight', () => {
+    const { input } = controls([pad(0, 0)]);
+    input.onDeviceLost = vi.fn();
+    input.update(.01);
+    vi.stubGlobal('navigator', { getGamepads() { throw new DOMException('Denied', 'SecurityError'); } });
+    input.update(.01);
+    expect(input.onDeviceLost).toHaveBeenCalledWith('pad 0');
+    expect(input.source).toBe('keyboard');
+  });
+
   function sample(buttons: number[], y = 0, index = 0): Gamepad {
     return {
       ...pad(index, y), axes: [y, y, -y, -y],
