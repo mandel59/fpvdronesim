@@ -84,8 +84,9 @@ describe('courses', () => {
     }
     store.setItem('fpvdronesim.bestLaps', JSON.stringify(old));
     const laps = new BestLaps(store);
+    const keys: Record<string, string> = { meadow: 'meadow#2', factory: 'factory#2', canyon: 'canyon#3' };
     for (const course of COURSES) {
-      const id = course.id === 'canyon' ? 'canyon#3' : course.id + '#2';
+      const id = keys[course.id] ?? course.id;
       expect(recordKey(course, 1.8)).toBe(id);
       expect(recordKey(course, 2.4)).toBe(id + '@2.4');
       expect(laps.get(id + '@2.4')).toBe(Infinity);

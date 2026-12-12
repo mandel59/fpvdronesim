@@ -2,11 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { Group, Mesh, Raycaster, Triangle, Vector3 } from 'three';
 import { canyonGeometry } from '../src/rocks';
 import { CollisionWorld } from '../src/collision';
-import { COURSES, courseById } from '../src/courses';
+import { COURSES, courseById, MOUNTAIN_ROAD } from '../src/courses';
 import { addHallWall } from '../src/factory';
 import { Batch } from '../src/geometry';
 import { FACTORY, sceneryItems } from '../src/scenery';
-import { EARTH_RADIUS, horizonDip, noiseField, QUAY_Z, Terrain } from '../src/terrain';
+import { EARTH_RADIUS, horizonDip, mountainRoad, noiseField, QUAY_Z, Terrain } from '../src/terrain';
+import { buildGates, GATE_SIZES, gateParts, gateToWorld } from '../src/track';
 
 describe('world horizon', () => {
   it('keeps the tangent ray perpendicular to the Earth radius from pad to high altitude', () => {
@@ -91,9 +92,32 @@ describe('sandstone contacts', () => {
 });
 
 describe('course terrain', () => {
-  it.each(COURSES)('leaves the $id course, start and pilot on level ground', (course) => {
+  it('seats both feet of every mountain gate on the road at all sizes', () => {
+    const terrain = new Terrain('stream');
+    const course = courseById('stream');
+    for (const size of GATE_SIZES) {
+      const gates = buildGates(course, size).filter(g => g.base !== undefined);
+      expect(gates).toHaveLength(MOUNTAIN_ROAD.length);
+      for (const gate of gates) {
+        const legs = gateParts(gate).filter(p => p.leg);
+        expect(legs).toHaveLength(2);
+        for (const leg of legs) {
+          const foot = gateToWorld(gate, leg.x, leg.y - leg.h / 2, 0);
+          expect(terrain.heightAt(foot.x, foot.z)).toBeCloseTo(foot.y, 4);
+        }
+      }
+    }
+    for (const p of mountainRoad().getPoints(160)) {
+      expect(Math.abs(terrain.heightAt(p.x, p.z) - p.y)).toBeLessThan(1.3);
+    }
+  });
+
+  it.each(COURSES)('keeps the $id gates on their intended terrain and the launch area level', (course) => {
     const terrain = new Terrain(course.scenery);
-    for (const p of [...course.gates, course.start, course.pilot]) expect(terrain.heightAt(p.x, p.z)).toBe(0);
+    for (const p of [...course.gates, course.start, course.pilot]) {
+      const road = course.scenery === 'stream' && MOUNTAIN_ROAD.find(r => r.x === p.x && r.z === p.z);
+      expect(terrain.heightAt(p.x, p.z)).toBeCloseTo(road ? road.y : 0, 5);
+    }
     if (course.scenery === 'factory') {
       for (const x of [-810, 0, 467]) for (const z of [QUAY_Z, 105, 600]) expect(terrain.heightAt(x, z)).toBe(0);
     }

@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { seededRng } from './rng';
 
 const cube = new THREE.BoxGeometry();
+const spanBody = new THREE.BoxGeometry();
+spanBody.setIndex(Array.from(spanBody.index!.array).filter((i) => spanBody.attributes.normal.getX(i) === 0));
 const paint = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
 // Only the four vertical faces. Adjacent sections of a post share an edge, with no internal caps.
 const openPost = new THREE.BoxGeometry();
@@ -18,6 +20,7 @@ function sleeve(sides: number) {
 const smallSleeve = sleeve(10), largeSleeve = sleeve(22);
 const crown = new THREE.DodecahedronGeometry(1);
 const stone = new THREE.IcosahedronGeometry(1);
+const conifer = new THREE.ConeGeometry(1, 1, 8);
 const unit = new THREE.Vector3(0, 1, 0);
 
 /** Indexed, vertex-coloured static scenery. Transform the reusable primitives straight
@@ -115,6 +118,31 @@ export class Batch {
     this.rot.setFromUnitVectors(unit, delta.normalize());
     this.pos.set((x + x2) / 2, (y + y2) / 2, (z + z2) / 2);
     this.append(cube, tint);
+  }
+
+  /** A sloping span with vertical end cuts. Adjacent spans meet at a shared
+   * cross section without overlapping faces on the sides of a curved bridge. */
+  span(x0: number, y0: number, x1: number, y1: number, z: number, h: number, d: number, tint: number) {
+    const start = this.count;
+    this.rot.identity();
+    this.pos.set((x0 + x1) / 2, (y0 + y1) / 2, z);
+    this.scale.set(x1 - x0, h, d);
+    this.append(spanBody, tint, .24);
+    const slope = (y1 - y0) / (x1 - x0);
+    for (let i = start * 3; i < this.positions.length; i += 3) {
+      this.positions[i + 1] += slope * (this.positions[i] - (x0 + x1) / 2);
+      if (this.normals[i + 1]) {
+        this.normals[i + 1] /= Math.hypot(1, slope);
+        this.normals[i] = -slope * this.normals[i + 1];
+      }
+    }
+  }
+
+  cone(x: number, y: number, z: number, radius: number, height: number, tint: number) {
+    this.rot.setFromAxisAngle(unit, x - z + y);
+    this.pos.set(x, y, z);
+    this.scale.set(radius, height, radius);
+    this.append(conifer, tint, .6);
   }
 
   clump(x: number, y: number, z: number, rx: number, ry: number, rz: number, tint: number, coarse = false) {

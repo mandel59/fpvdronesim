@@ -9,7 +9,7 @@
 export interface GateSpec {
   x: number;
   z: number;
-  /** height of the bottom of the opening above the ground (m) */
+  /** height of the bottom of the opening above the course datum (m) */
   bottom: number;
   /** hang the gate from a structure at this height (m) instead of standing it on legs */
   hangTo?: number;
@@ -18,7 +18,7 @@ export interface GateSpec {
 }
 
 /** Scenery sets the world builder knows how to make (see scenery.ts / world.ts). */
-export type SceneryId = 'meadow' | 'factory' | 'canyon';
+export type SceneryId = 'meadow' | 'factory' | 'canyon' | 'city' | 'stream';
 
 import type { WindSpec } from './wind';
 
@@ -46,6 +46,21 @@ export interface Course {
   /** where the pilot stands for the line-of-sight view (eye height included) */
   pilot: { x: number; y: number; z: number };
 }
+
+/** Mountain road centreline, in metres above the river. The same survey points
+ * set the grade, define the road bends and support the gates. */
+export const MOUNTAIN_ROAD = [
+  { x: 14, y: 0, z: -86 },
+  { x: 40, y: 6, z: -86 },
+  { x: 60, y: 13, z: -68 },
+  { x: 48, y: 18, z: -44 },
+  { x: 24, y: 12, z: -30 },
+  { x: 16, y: 6.8, z: -6 },
+  { x: 32, y: 9, z: 18 },
+  { x: 56, y: 13, z: 38 },
+  { x: 40, y: 7, z: 64 },
+  { x: 10, y: 0, z: 80 },
+];
 
 export const COURSES: Course[] = [
   {
@@ -140,6 +155,52 @@ export const COURSES: Course[] = [
     start: { x: -51.5, z: 38.3, yaw: 0.397 },
     // behind and to the right of the pad, clear of the line in from the last gate
     pilot: { x: -46.8, y: 1.7, z: 41.8 },
+  },
+  {
+    id: 'city',
+    name: '夜の都市',
+    description: 'ネオンが映る夜の大通りを抜ける 14 ゲート。高架をくぐってビルの屋上へ上昇し、東側で高架を飛び越えます。交差点を大きく回り、街灯の並ぶ直線へ戻ります。',
+    elevation: 18,
+    scenery: 'city',
+    surface: 'paved',
+    wind: { speed: 3, from: 220, shear: .28, turbulence: .16 },
+    gates: [
+      { x: -36, z: 22, bottom: .3 },
+      { x: -36, z: -8, bottom: .7, hangTo: 7 },
+      { x: -33, z: -39, bottom: 2.4 },
+      { x: -26, z: -63, bottom: 7.4 },
+      { x: 0, z: -72, bottom: 10, base: 7.5 },
+      { x: 26, z: -63, bottom: 8 },
+      { x: 35, z: -37, bottom: 5.6 },
+      { x: 36, z: -8, bottom: 10, base: 8 },
+      { x: 44, z: 18, bottom: 5.2 },
+      { x: 60, z: 39, bottom: 1.2 },
+      { x: 45, z: 62, bottom: .5 },
+      { x: 13, z: 70, bottom: 2.5 },
+      { x: -17, z: 64, bottom: .8 },
+      { x: -36, z: 50, bottom: .4 },
+    ],
+    start: { x: -36, z: 44, yaw: 0 },
+    pilot: { x: -32, y: 1.7, z: 48 },
+  },
+  {
+    id: 'stream',
+    name: '日本の谷川',
+    description: '秋の渓流と山道を巡る 15 ゲート。朱塗りの橋をくぐって上流の岩場で折り返し、川面から 18 m の峠へ。橋のたもとまで下ってもう一度登り、杉林と紅葉の間を抜けて河原へ戻ります。',
+    elevation: 620,
+    scenery: 'stream',
+    surface: 'sand',
+    wind: { speed: 2, from: 165, shear: .2, turbulence: .1 },
+    gates: [
+      { x: -13, z: 28, bottom: .3 },
+      { x: -13, z: -6, bottom: .5 },
+      { x: -8, z: -34, bottom: .35 },
+      { x: 1, z: -65, bottom: 1 },
+      ...MOUNTAIN_ROAD.map(({ x, y, z }) => ({ x, z, base: y, bottom: y + 1 })),
+      { x: -13, z: 65, bottom: .4 },
+    ],
+    start: { x: -13, z: 50, yaw: 0 },
+    pilot: { x: -9, y: 1.7, z: 53 },
   },
 ];
 

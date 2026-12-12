@@ -7,6 +7,8 @@ import { Terrain } from './terrain';
 import { addMeadow } from './meadow';
 import { addFactory } from './factory';
 import { addCanyon } from './canyon';
+import { addCity } from './city';
+import { addStream } from './stream';
 import type { Gate } from './race';
 import type { Course } from './courses';
 import { Windsock } from './windsock';
@@ -117,6 +119,7 @@ export function addGateFrames(root: THREE.Group, gates: Gate[]) {
 
 function addCourse(root: THREE.Group, course: Course, gates: Gate[]) {
   addNumbers(root, gates);
+  if (course.scenery === 'stream') return addGateFrames(root, gates);
   const line = racingLine(course);
   const cones = new Batch();
   for (let i = 0; i < gates.length; i++) {
@@ -134,7 +137,7 @@ function addCourse(root: THREE.Group, course: Course, gates: Gate[]) {
       }
     }
   }
-  cones.build(root, false);
+  cones.build(root, false, course.scenery === 'city' ? new THREE.MeshBasicMaterial({ vertexColors: true }) : undefined);
   return addGateFrames(root, gates);
 }
 
@@ -151,10 +154,16 @@ export function buildWorld(scene: THREE.Scene, course: Course, gateSize: number)
   const rocks = addSceneryColliders(collision, items);
 
   const desert = course.scenery === 'canyon';
-  const solar = new THREE.Vector3(desert ? .48 : -.68, desert ? 1 : .85, .51).normalize();
-  scene.fog = new THREE.FogExp2(desert ? 0xffd5ab : 0xc3e0f4, desert ? .0025 : .00195);
-  root.add(new THREE.HemisphereLight(0xd9edff, desert ? 0xec9978 : 0xcac2a0, 1.72));
-  const sun = new THREE.DirectionalLight(desert ? 0xffdfb9 : 0xffeed1, 3.05);
+  const night = course.scenery === 'city', stream = course.scenery === 'stream';
+  const solar = night ? new THREE.Vector3(.16, .84, -1).normalize()
+    : new THREE.Vector3(desert ? .48 : -.68, desert ? 1 : .85, .51).normalize();
+  scene.fog = night ? new THREE.FogExp2(0x524273, .0042)
+    : stream ? new THREE.FogExp2(0xffeed4, .0032)
+    : new THREE.FogExp2(desert ? 0xffd5ab : 0xc3e0f4, desert ? .0025 : .00195);
+  root.add(night ? new THREE.HemisphereLight(0xa9caff, 0xbd76df, 1.2)
+    : new THREE.HemisphereLight(0xd9edff, desert ? 0xec9978 : 0xcac2a0, 1.72));
+  const sun = night ? new THREE.DirectionalLight(0x94c6ff, 1.2)
+    : new THREE.DirectionalLight(desert ? 0xffdfb9 : 0xffeed1, 3.05);
   sun.castShadow = true;
   // The sun and site are stationary. Cover the whole circuit with a stable texel grid
   // and reuse the depth pass in FPV, including when looking back across the site.
@@ -193,6 +202,12 @@ export function buildWorld(scene: THREE.Scene, course: Course, gateSize: number)
       break;
     case 'canyon':
       addCanyon(root, solids, rocks!);
+      break;
+    case 'city':
+      addCity(root, solids, items, collision);
+      break;
+    case 'stream':
+      addStream(root, course, items, collision, terrain);
       break;
   }
   solids.buildSolids(root, course.scenery === 'factory');

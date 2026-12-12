@@ -88,6 +88,20 @@ describe('scenery depth', () => {
       check(new Vector3(-141, 6, -191 + 2.6), n, true);
       check(new Vector3(92, 6, -100 + 2.6), n, true);
     }
+    if (course.id === 'city') {
+      const up = new Vector3(0, 1, 0);
+      check(new Vector3(-36, 7, -8), up.clone().negate(), true);
+      check(new Vector3(36, 8, -8), up, true);
+      check(new Vector3(0, 7.5, -69), up, true);
+      check(new Vector3(0, 10, -69), up, false);
+    }
+    if (course.id === 'stream') {
+      const south = new Vector3(0, 0, 1);
+      check(new Vector3(-12, 9.1, -6), new Vector3(0, 1, 0), true);
+      check(new Vector3(-12, 5, -6), south, false);
+      check(new Vector3(48, 18, -44), new Vector3(0, 1, 0), true);
+      check(new Vector3(48, 18.6, -44), south, false);
+    }
   });
 
   it('keeps chimney paint on the same single wall as the rest of the stack', () => {

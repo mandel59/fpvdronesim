@@ -1217,7 +1217,10 @@ export class SettingsUI {
         ['説明', c.description],
         ['標高', `${c.elevation} m（空気の密度 海面の ${Math.round(airDensityRatio(c.elevation) * 100)}%）`],
         ['風', `${compassName(c.wind.from)}から ${c.wind.speed} m/s（高さ 10 m、シミュレーションタブで変更できます）`],
-        ['地面', c.surface === 'grass' ? '草地（低く飛ぶとアームやプロペラが草に引っかかる）' : '舗装（草の抵抗がないので、接地すると草地より滑りやすい）'],
+        ['地面', c.scenery === 'stream' ? '砂利と水面（接地判定は砂地と共通）'
+          : c.surface === 'sand' ? '砂地'
+          : c.surface === 'grass' ? '草地（低く飛ぶとアームやプロペラが草に引っかかる）'
+          : '舗装（草の抵抗がないので、接地すると草地より滑りやすい）'],
         ['ゲート数', `${c.gates.length}（開口 ${this.s.sim.gateSize} m 角）`],
         ['1 周の距離', `約 ${Math.round(lapLength(c))} m（ゲートを結んだ長さ）`],
         ['最も高いゲート', `下端 ${Math.max(...c.gates.map((g) => g.bottom))} m`],

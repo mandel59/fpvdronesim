@@ -31,6 +31,9 @@ export type SceneryMaterial =
   | 'grating'
   | 'forklift'
   | 'rock'
+  | 'tower'
+  | 'deck'
+  | 'pier'
   | 'container0'
   | 'container1'
   | 'container2'
@@ -278,6 +281,29 @@ function factory(): SceneryItem[] {
   return s;
 }
 
+function city(): SceneryItem[] {
+  const items: SceneryItem[] = [];
+  // Street blocks and the low roof in the north. Only local obstacles enter the wind grid.
+  for (const [x, z, w, d, h] of [
+    [-67,-65,29,36,54], [-70,-27,33,30,85], [-66,9,33,34,46], [-64,47,26,28,34],
+    [-50,88,32,26,66], [-10,99,28,26,37], [28,100,38,30,57], [71,83,24,24,38],
+    [93,48,28,32,45], [88,9,29,34,76], [67,-26,32,32,48], [64,-72,29,32,88],
+    [22,-106,31,23,41], [-18,-110,33,26,65],
+    [-12,-29,19,29,42], [11,-25,22,36,65], [-9,13,27,27,57],
+    [15,14,16,23,30], [-1,41,33,22,22], [0,-72,26,17,7.5],
+  ]) items.push(box(x, 0, z, w, h, d, 0, 'tower'));
+  items.push(box(0, 7, -8, 104, 1, 6, 0, 'deck'));
+  for (const x of [-46, -26, -10, 26, 46]) items.push(box(x, 0, -8, 1.6, 7, 3, 0, 'pier'));
+  return items;
+}
+
+function stream(): SceneryItem[] {
+  // The east approach ends at the retaining wall beside the mountain road.
+  const items: SceneryItem[] = [box(9, 6, -6, 6, .8, 4.2, 0, 'deck')];
+  for (const x of [-29, 5, 11]) items.push(box(x, 0, -6, 2, 6, 5, 0, 'pier'));
+  return items;
+}
+
 /** Axis-aligned box (m). */
 export interface Aabb {
   x0: number;
@@ -307,12 +333,15 @@ export function windsockSpots(course: Course): { x: number; y0: number; z: numbe
   const pad = { x: x + fx * 2 + fz * side, y0: 0, z: z + fz * 2 - fx * side };
   if (course.scenery === 'factory') return [pad, { x: 10, y0: 0, z: 62 }, { x: 40, y0: FACTORY.B.h + 0.5, z: -110 }, { x: -110, y0: 0, z: -40 }];
   if (course.scenery === 'canyon') return [pad, { x: -42, y0: 0, z: 17 }, { x: -75, y0: 0, z: 30 }, { x: 40, y0: 0, z: 30 }];
+  if (course.scenery === 'city') return [pad, { x: -6, y0: 7.5, z: -78 }, { x: 69, y0: 0, z: 42 }];
+  if (course.scenery === 'stream') return [pad, { x: -15, y0: 0, z: -69 }, { x: -17, y0: 0, z: 23 }];
   return [pad, { x: -30, y0: 0, z: 45 }];
 }
 
 /** Solid scenery (coarse wind shapes for the canyon) with the windsock poles. */
 export function sceneryItems(course: Course): SceneryItem[] {
-  const items = course.scenery === 'factory' ? factory() : course.scenery === 'canyon' ? canyonWindShapes() : meadow();
+  const builders = { factory, canyon: canyonWindShapes, meadow, city, stream };
+  const items = builders[course.scenery]();
   for (const p of windsockSpots(course)) items.push(cyl(p.x, p.z, p.y0, p.y0 + WINDSOCK_POLE, 0.05, 'post'));
   return items;
 }

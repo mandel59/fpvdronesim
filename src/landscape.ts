@@ -3,6 +3,7 @@ import type { Course } from './courses';
 import type { SceneryItem } from './scenery';
 import { EARTH_RADIUS, horizonDip, noiseField, QUAY_Z, Terrain } from './terrain';
 import { seededRng } from './rng';
+import { paintStreets } from './city';
 
 /** R: broad cloud cover and mottling, G: fine detail, B: grit. One tile shared by
  * sky, ground and sea. No per-pixel noise loops or reflection render targets. */
@@ -37,7 +38,7 @@ function siteMap(course: Course, items: SceneryItem[], rocks?: THREE.BufferGeome
   ctx.translate(200, 200);
   ctx.fillStyle = 'white';
   ctx.fillRect(-200, -200, 400, 400);
-  const meadow = course.scenery === 'meadow', factory = course.scenery === 'factory';
+  const meadow = course.scenery === 'meadow';
   if (meadow) {
     ctx.fillStyle = '#cad7bd';
     ctx.fillRect(-165, -132, 326, 240);
@@ -81,6 +82,16 @@ function siteMap(course: Course, items: SceneryItem[], rocks?: THREE.BufferGeome
       ctx.stroke();
     }
   }
+  if (course.scenery === 'city') paintStreets(ctx);
+  else if (course.scenery !== 'stream') paintCourseLine(ctx, course);
+  const tex = new THREE.CanvasTexture(c);
+  tex.anisotropy = 4;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function paintCourseLine(ctx: CanvasRenderingContext2D, course: Course) {
+  const factory = course.scenery === 'factory', meadow = course.scenery === 'meadow';
   const curve = racingLine(course);
   ctx.beginPath();
   for (const p of curve.getPoints(360)) ctx.lineTo(p.x, p.z);
@@ -92,10 +103,6 @@ function siteMap(course: Course, items: SceneryItem[], rocks?: THREE.BufferGeome
   ctx.strokeStyle = factory ? '#18293617' : meadow ? '#fff5b976' : '#fff4c632';
   ctx.lineWidth = 5.5;
   ctx.stroke();
-  const tex = new THREE.CanvasTexture(c);
-  tex.anisotropy = 4;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
 }
 
 export function racingLine(course: Course) {
@@ -132,6 +139,9 @@ const atmosphere = /* glsl */ `
     land *= mix(vec3(.47,.76,.84), vec3(1.26,1.,.87), floodplain);
     float river = abs(hills.r + .15 * mottle - .47);
     land = mix(vec3(.048,.18,.25), land, smoothstep(.004,.027, river));
+    #ifdef NIGHT
+      land = farLand * (.4 + hills.g) + vec3(.25,.12,.06) * smoothstep(.72,.91,hills.b);
+    #endif
     #ifdef HARBOR
       float shore = p.y - shoreline(p.x);
       land = mix(land, vec3(.046,.21,.29), smoothstep(-20., 70., shore));
@@ -149,6 +159,7 @@ export function addLandscape(
   rocks?: THREE.BufferGeometry,
 ) {
   const desert = course.scenery === 'canyon', coast = course.scenery === 'factory';
+  const night = course.scenery === 'city', stream = course.scenery === 'stream';
   const weather = weatherTile();
   const uniforms = {
     weather: { value: weather },
@@ -156,12 +167,12 @@ export function addLandscape(
     solar: { value: solar },
     height: { value: 0 },
     dip: { value: 0 },
-    haze: { value: new THREE.Color(desert ? 0xffd6af : 0xc3e0f4) },
-    farLand: { value: new THREE.Color(desert ? 0xc4815d : 0x59735f) },
-    zenith: { value: new THREE.Color(desert ? 0x3878ac : coast ? 0x236798 : 0x246cc0) },
+    haze: { value: new THREE.Color(night ? 0x644977 : stream ? 0xffeed4 : desert ? 0xffd6af : 0xc3e0f4) },
+    farLand: { value: new THREE.Color(night ? 0x161932 : desert ? 0xc4815d : 0x59735f) },
+    zenith: { value: new THREE.Color(night ? 0x050c27 : stream ? 0x529cbd : desert ? 0x3878ac : coast ? 0x236798 : 0x246cc0) },
     time: { value: 0 },
   };
-  const defines = coast ? { HARBOR: 1 } : {};
+  const defines = night ? { NIGHT: 1 } : stream ? { STREAM: 1 } : coast ? { HARBOR: 1 } : {};
   const sky = new THREE.Mesh(
     new THREE.BoxGeometry(2, 2, 2),
     new THREE.ShaderMaterial({
@@ -188,12 +199,20 @@ export function addLandscape(
           color = planet(d);
         } else {
           float mu = max(dot(d, solar), 0.);
+          #ifdef NIGHT
+          color = mix(zenith, haze, exp(-6. * max(up,0.)));
+          vec2 stars = d.xz / (.38 + max(0., d.y)) * 1.35;
+          float star = texture2D(weather, stars).b;
+          color += smoothstep(.91,1.,star) * smoothstep(.08,.45,up) * .72;
+          color += vec3(.54,.72,1.) * (.17 * pow(mu, 54.) + .52 * pow(mu, 920.) + smoothstep(.99955,.99968,mu));
+          #else
           color = mix(haze, zenith, 1. - exp(-3.4 * max(up,0.)));
           color += vec3(1.,.8,.53) * (.22 * pow(mu, 9.) + .5 * pow(mu, 110.) + 3. * smoothstep(.99988, .99998, mu));
           vec2 cloud = d.xz / max(.05, d.y + .08) * .32 + cameraPosition.xz / 4800.;
           float n = texture2D(weather, cloud).r + .19 * texture2D(weather, cloud * 3.8).r;
           float coverage = smoothstep(.57, .78, n) * smoothstep(.03, .22, d.y);
           color = mix(color, mix(vec3(.62,.72,.8), vec3(1.,.98,.94), smoothstep(.53,.8,n)), coverage * .92);
+          #endif
           if (up < edge) color = mix(planet(d),color,smoothstep(-edge, edge, up));
         }
         gl_FragColor = vec4(color, 1.);
@@ -207,17 +226,21 @@ export function addLandscape(
   root.add(sky);
 
   const ground = new THREE.MeshLambertMaterial({ vertexColors: true, map: siteMap(course, items, rocks) });
-  ground.defines = { ...ground.defines, ...defines, [course.surface.toUpperCase()]: 1 };
+  ground.defines = { ...ground.defines, [course.surface.toUpperCase()]: 1, ...defines };
   ground.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
-    shader.vertexShader = 'varying vec3 site;\n' + shader.vertexShader.replace(
+    const channel = stream ? 'varying vec3 channel;\n' : '';
+    shader.vertexShader = channel + (stream ? 'attribute vec3 river;\n' : '') + 'varying vec3 site;\n' + shader.vertexShader.replace(
       '#include <begin_vertex>',
       `
       #include <begin_vertex>
       site = position;
+      #ifdef STREAM
+        channel = river;
+      #endif
     `,
     );
-    shader.fragmentShader = atmosphere + '\nvarying vec3 site; uniform float time; uniform vec2 padCenter;\n' + shader.fragmentShader
+    shader.fragmentShader = channel + atmosphere + '\nvarying vec3 site; uniform float time; uniform vec2 padCenter;\n' + shader.fragmentShader
       .replace(
         '#include <color_fragment>',
         /* glsl */ `
@@ -230,7 +253,44 @@ export function addLandscape(
           detail += .54 * (grain.b - .5);
           diffuseColor.rgb *= mix(vec3(.75,.93,.95), vec3(1.2,1.,.83), broad.g);
         #endif
-        #ifdef SAND
+        #ifdef NIGHT
+          // The site atlas stores lamp pools and road paint. Project a second
+          // sample towards the eye to stretch the light across the wet asphalt.
+          vec2 viewDir = normalize(cameraPosition.xz - p + .0001);
+          vec2 reflected = p - viewDir * (4. + 8. * broad.r) + (grain.rg - .5) * vec2(1.2,2.);
+          vec3 glow = texture2D(map, reflected * vec2(.0025,-.0025) + .5).rgb;
+          float sheen = pow(1. - abs(normalize(cameraPosition-site).y), 3.);
+          float wet = smoothstep(.18,.75,broad.r + .3*grain.r);
+          totalEmissiveRadiance += (vMapUv.x > 0. && vMapUv.x < 1. && vMapUv.y > 0. && vMapUv.y < 1.)
+            ? sampledDiffuseColor.rgb * (.32+.46*grain.g) + glow * (.13 + .95 * sheen * wet) * grain.g
+            : vec3(.006,.008,.02);
+        #endif
+        #ifdef STREAM
+          float bank = channel.y - abs(channel.x) + 4. * (broad.r - .5) + .85 * (grain.r - .5);
+          float riverMask = smoothstep(-.16,.16,bank) * (1. - smoothstep(.02,.4,site.y));
+          vec3 gravel = mix(vec3(.13,.12,.095), vec3(.53,.51,.425), grain.g);
+          float stoneBank = smoothstep(-7.,-1.,bank + 3.*broad.g) * (1. - smoothstep(.1,1.,site.y));
+          // Road width, cut banks and gate feet all use the same graded surface.
+          float path = 1. - smoothstep(3.05,4.,channel.z + (grain.r-.5)*.56 + (broad.g-.5)*.28);
+          float rut = 1. - smoothstep(.17,.39,abs(channel.z - 1.38));
+          vec3 soil = mix(vec3(.043,.103,.044),vec3(.23,.18,.056),smoothstep(.3,.7,broad.r+.18*grain.g));
+          soil = mix(soil, gravel*vec3(.92,.76,.63)*(.92-.25*rut),path);
+          float leaves = smoothstep(.72,.87,grain.b) * smoothstep(.37,.66,broad.g) * (1.-.84*path);
+          soil = mix(soil,vec3(.69,.19,.015),leaves);
+          float cliff = smoothstep(4.,12.,channel.z) * smoothstep(3.,19.,site.y);
+          diffuseColor.rgb = mix(soil,diffuseColor.rgb,cliff);
+          diffuseColor.rgb = mix(diffuseColor.rgb * (.5 + .92*broad.r + .4*grain.g), gravel, stoneBank);
+          vec2 current = vec2(channel.x + 1.7*broad.r, p.y - time * 2.3);
+          vec3 eddy = texture2D(weather, current * vec2(.115,.034) + .045 * broad.rg).rgb;
+          float crest = texture2D(weather, (current + eddy.rr * .45) * vec2(.08,.29) + vec2(0.,time*.23)).r;
+          float grazing = pow(1. - abs(normalize(cameraPosition - site).y), 3.);
+          vec3 pool = mix(vec3(.075,.41,.312), vec3(.008,.132,.151), smoothstep(1.,7.,bank + 3.*broad.r));
+          vec3 skyLight = mix(vec3(.05,.14,.14), vec3(.46,.73,.86),smoothstep(.24,.66,crest+.32*eddy.r));
+          pool = mix(pool * (.52 + .85 * eddy.r + .23 * grain.g), skyLight, grazing * (.21 + .7*crest));
+          float foam = smoothstep(.94,1.22,eddy.r*.6 + crest + .3*(1. - smoothstep(.2,2.5,bank)));
+          diffuseColor.rgb = mix(diffuseColor.rgb, pool + vec3(.72,.86,.93) * foam, riverMask);
+          totalEmissiveRadiance += riverMask * (.13 * pool + vec3(.38) * smoothstep(.73,.87,crest));
+        #elif defined(SAND)
           float beds = sin(.86 * site.y + 5. * broad.r + .016 * p.x);
           diffuseColor.rgb *= mix(vec3(1.), vec3(.78,.53,.38) + .09*beds, smoothstep(1.,23.,site.y));
           float ripplePhase = p.y * 14. + 8. * grain.r + 14. * broad.r;
@@ -263,6 +323,9 @@ export function addLandscape(
         vec3 disks = clamp(.5 + (vec3(1.5, 1.05, .9) - radius) / footprint, 0., 1.);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.019, .036, .058), disks.x);
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1., .61, .004), disks.y - disks.z);
+        #ifdef NIGHT
+          totalEmissiveRadiance = mix(totalEmissiveRadiance, diffuseColor.rgb * .9, disks.x);
+        #endif
       `,
       ).replace(
         '#include <fog_fragment>',
