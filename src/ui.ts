@@ -180,15 +180,20 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props = {}, ch
   return e;
 }
 
-interface Detect {
-  kind: 'axis' | 'button';
-  channel?: Channel;
-  target?: ButtonAction | 'trigger';
+type DetectTarget = { kind: 'axis'; channel: Channel } | { kind: 'button'; target: ButtonAction | 'trigger' };
+
+type Detect = DetectTarget & {
   start: number[];
   startButtons: boolean[];
   best: number;
   bestDelta: number;
   until: number;
+};
+
+function detectPrompt(d: DetectTarget): string {
+  if (d.kind === 'axis') return tr(CH_PROMPT[d.channel]);
+  if (d.target === 'trigger') return tr('pressTrigger');
+  return tr('pressButton', { action: tr(ACTION_LABEL[d.target]) });
 }
 
 export class SettingsUI {
@@ -486,7 +491,8 @@ export class SettingsUI {
       );
     }
     page.append(presets);
-    this.statusEl = el('div', { className: 'status', textContent: tr('detectHelp') });
+    const prompt = this.detect ? detectPrompt(this.detect) : tr(this.calibration ? 'howCal' : 'detectHelp');
+    this.statusEl = el('div', { className: 'status', textContent: prompt });
     page.append(this.statusEl);
 
     page.append(
@@ -555,7 +561,7 @@ export class SettingsUI {
     page.append(trigRow);
 
     // calibration
-    this.calBtn = this.button(tr('beginCal'), () => {
+    this.calBtn = this.button(tr(this.calibration ? 'finishCal' : 'beginCal'), () => {
       const pad = this.input.getGamepad(), profile = this.input.activeProfile();
       if (this.calibration) {
         const saved = this.calibration.commit(pad, profile);
@@ -640,28 +646,21 @@ export class SettingsUI {
     return page;
   }
 
-  private startDetect(d: { kind: 'axis'; channel: Channel } | { kind: 'button'; target: ButtonAction | 'trigger' }): void {
+  private startDetect(d: DetectTarget): void {
     const pad = this.input.getGamepad();
     if (!pad) {
       this.statusEl.textContent = tr('noController');
       return;
     }
     this.detect = {
-      kind: d.kind,
-      channel: d.kind === 'axis' ? d.channel : undefined,
-      target: d.kind === 'button' ? d.target : undefined,
+      ...d,
       start: [...pad.axes],
       startButtons: pad.buttons.map((b) => b.pressed || b.value > 0.5),
       best: -1,
       bestDelta: 0,
       until: performance.now() + (d.kind === 'axis' ? 3000 : 5000),
     };
-    this.statusEl.textContent =
-      d.kind === 'axis'
-        ? tr(CH_PROMPT[d.channel])
-        : d.target === 'trigger'
-          ? tr('pressTrigger')
-          : tr('pressButton', { action: tr(ACTION_LABEL[d.target]) });
+    this.statusEl.textContent = detectPrompt(d);
   }
 
   private updateDetect(): void {
@@ -679,7 +678,7 @@ export class SettingsUI {
       if (i >= 0) {
         let msg = tr('assigned', { index: i });
         if (d.target === 'trigger') p.triggerButton = i;
-        else if (d.target) {
+        else {
           const removed = assignButton(p.buttons, d.target, i);
           if (removed.length) msg += tr('bindingRemoved', { actions: removed.map(a => tr(ACTION_LABEL[a])).join(', ') });
         }
@@ -701,7 +700,7 @@ export class SettingsUI {
       }
     });
     if (performance.now() > d.until) {
-      if (d.best >= 0 && Math.abs(d.bestDelta) > 0.3 && d.channel) {
+      if (d.best >= 0 && Math.abs(d.bestDelta) > 0.3) {
         p.map[d.channel] = { axis: d.best, invert: d.bestDelta < 0 };
         this.statusEl.textContent = `${tr(CH_LABEL[d.channel])} → ${tr('axisIndex', { index: d.best })}${d.bestDelta < 0 ? tr('reversed') : ''}`;
         this.refreshAll();
