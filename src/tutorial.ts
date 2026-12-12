@@ -27,6 +27,7 @@ interface Names {
   yaw: string;
   pitch: string;
   roll: string;
+  centerPitchRoll: string;
   next: string;
   reset: string;
   mode: string;
@@ -42,11 +43,12 @@ function names(input: InputManager): Names {
     return {
       device: 'キーボード',
       thrUp: 'W キーでスロットルを上げる',
-      thrHold: 'W / S キーでスロットルを細かく調整する',
+      thrHold: 'W / S キーでスロットルを微調整して、高さを保ちます。',
       thrDown: 'S キーでスロットルを下げる（Space で即 0）',
       yaw: 'A / D キー',
       pitch: '↑ / ↓ キー',
       roll: '← / → キー',
+      centerPitchRoll: '矢印キーを離す',
       next: 'Enter',
       reset: 'R',
       mode: 'M',
@@ -62,6 +64,7 @@ function names(input: InputManager): Names {
     yaw: '左スティックの左右',
     pitch: '右スティックの上下',
     roll: '右スティックの左右',
+    centerPitchRoll: '右スティックを中央に戻す',
     next: p.buttons.next >= 0 ? `${btn(p.buttons.next, '')} / Enter` : 'Enter',
     reset: btn(p.buttons.reset, 'R キー'),
     mode: btn(p.buttons.mode, 'M キー'),
@@ -71,13 +74,19 @@ function names(input: InputManager): Names {
     cancel: p.buttons.menu >= 0 ? `${btn(p.buttons.menu, '')} / Esc` : 'Esc',
   };
   if (p.throttleMode === 'trigger') {
-    return { device: 'ゲームパッド', thrUp: 'RT（右トリガー）を押し込む', thrHold: 'RT の押し込み量を細かく調整する', thrDown: 'RT をゆっくり離す', ...common };
+    return {
+      device: 'ゲームパッド',
+      thrUp: 'RT（右トリガー）を押し込む',
+      thrHold: 'RT の押し込み量でスロットルを微調整して、高さを保ちます。',
+      thrDown: 'RT をゆっくり離す',
+      ...common,
+    };
   }
   if (p.throttleMode === 'spring') {
     return {
       device: 'ゲームパッド',
       thrUp: '左スティックを上に倒す',
-      thrHold: '左スティックの上への倒し具合を細かく調整する（離すと 0%）',
+      thrHold: '左スティックを上に倒す量を微調整して、高さを保ちます。中央に戻すとスロットル入力は 0% です。',
       thrDown: '左スティックをゆっくり中央に戻す',
       ...common,
     };
@@ -85,7 +94,7 @@ function names(input: InputManager): Names {
   return {
     device: '送信機',
     thrUp: 'スロットル（左スティック）を上げる',
-    thrHold: 'スロットル（左スティック）を細かく調整する',
+    thrHold: 'スロットル（左スティック）を微調整して、高さを保ちます。',
     thrDown: 'スロットル（左スティック）をゆっくり下げる',
     ...common,
   };
@@ -201,7 +210,7 @@ const ANGLE_STEPS: Step[] = [
   },
   {
     title: 'ホバリング',
-    text: (n) => `${n.thrHold}ことで、高度 1.5〜5 m の範囲に 5 秒間とどまりましょう。`,
+    text: (n) => `高度 1.5〜5 m の範囲に 5 秒間とどまりましょう。\n${n.thrHold}`,
     tip: () => 'ドローンは「上がりすぎたら少し下げる、下がり始めたら少し上げる」の繰り返しで高さを保ちます。左下の THR が今のスロットル量です。',
     check: (h, s, dt) => {
       const y = h.quad.pos.y;
@@ -283,12 +292,11 @@ const ACRO_STEPS: Step[] = [
     title: 'アクロモードとは',
     info: true,
     text: (n) =>
-      `実際の FPV レースやフリースタイルでは「アクロモード」が使われます。\n\n` +
-      `● アングル：スティックの倒し量 = 機体の傾き。離すと水平に戻る\n` +
-      `● アクロ：スティックの倒し量 = 回転する速さ。離すとその角度のまま止まる\n\n` +
-      `アクロでは「少し倒して、傾いたら反対に少し当てて止める」を自分でやります。そのかわり、宙返りなど自由な飛行ができます。` +
-      `この「アクロ編」では、アクロで離陸から旋回、ゲート、着地までを練習します。モードはいつでも ${n.mode} で切り替えられます。\n` +
-      `アングルモードから復習したいときは、上の「アングル編へ」でいつでも戻れます。`,
+      `ピッチとロールの操作は、モードによって変わります。\n` +
+      `● アングルでは、機体をどれだけ傾けるかを決めます。${n.centerPitchRoll}と、機体は水平に戻ります。\n` +
+      `● アクロでは、機体を傾ける速さを決めます。${n.centerPitchRoll}と、回転が止まり、そのときの傾きを保ちます。\n\n` +
+      `アクロで水平に戻すには、機体が傾いた方向と逆に操作します。\n` +
+      `このあと、離陸から旋回、ゲート通過、着地までを練習します。モードは ${n.mode} で切り替えられます。「アングル編へ」で基本操作を復習できます。`,
   },
   {
     title: 'アクロで離陸',
@@ -296,13 +304,15 @@ const ACRO_STEPS: Step[] = [
     mode: 'acro',
     text: (n) => `${n.thrUp}と浮き上がります。傾けないように、真っ直ぐ高度 2 m まで上がりましょう。`,
     tip: (n) =>
-      `アクロでは機体が勝手に水平に戻りません。少しでも傾いたら、${n.pitch}・${n.roll}を反対側にちょんと入れて戻します。大きく傾いたら（30° 以上）やり直しです。`,
+      `例えば右に傾いたら、ロール（${n.roll}）を左に操作します。機体が水平になったところで${n.centerPitchRoll}と、回転が止まります。30° 以上傾いたらやり直しです。`,
     check: (h) => (tilt(h.quad) < (30 * Math.PI) / 180 ? h.quad.pos.y / 2 : 0),
   },
   {
     title: '水平を保ってホバリング',
-    text: (n) => `高度 1.5〜5 m で、機体の傾きを 15° 以内に保ったまま 5 秒間とどまりましょう。スロットルで高さを保ちながら（${n.thrHold}）、傾きも小さく修正し続けます。`,
-    tip: () => 'スティックは「倒しっぱなし」にせず、小さく入れてすぐ戻すのがコツです。流され始めたら、その反対側に少しだけ傾けて止めます。',
+    text: (n) => `高度 1.5〜5 m、傾き 15° 未満で 5 秒間ホバリングしましょう。\n${n.thrHold}`,
+    tip: (n) =>
+      `ピッチとロールで傾きを調整します。狙った角度で${n.centerPitchRoll}と、その傾きを保ちます。` +
+      `右に流れたら、少し左に傾けて減速します。止まりかけたら、右に操作して機体を水平に戻しましょう。`,
     check: (h, s, dt) => {
       const y = h.quad.pos.y;
       const ok = y >= 1.5 && y <= 5 && tilt(h.quad) < (15 * Math.PI) / 180;
@@ -312,9 +322,9 @@ const ACRO_STEPS: Step[] = [
   },
   {
     title: '前進して止まる',
-    text: (n) => `${n.pitch}を少し前に入れて機体を前に傾け、傾いたら止めて 20 m 前進しましょう。`,
+    text: (n) => `ピッチ（${n.pitch}）で機体を少し前に傾け、20 m 前進しましょう。`,
     tip: (n) =>
-      `前に傾けたら${n.pitch}を中央に戻すと、その角度のまま進み続けます。傾けた分だけ上向きの力が減るので、スロットルを少し足します。止まるときは後ろに傾けてブレーキ。難しければ ${n.reset} でやり直し。`,
+      `前に傾けて${n.centerPitchRoll}と、その角度のまま前進します。高度が下がるときはスロットルを少し上げます。止まるには機体を後ろに傾け、減速したら水平に戻します。${n.reset} でやり直せます。`,
     check: (h, s) => (h.quad.pos.y > 0.3 ? horizDist(h.quad.pos, s.startPos) / 20 : 0),
   },
   {
