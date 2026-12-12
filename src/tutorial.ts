@@ -1,8 +1,9 @@
 import { Vector3 } from 'three';
 import type { Action, InputManager } from './input';
-import type { Quad } from './quad';
+import { hoverThrottle, type Quad } from './quad';
 import type { RaceTracker } from './race';
-import { saveSettings, STD_BUTTON_NAMES, type FlightMode, type Settings } from './settings';
+import { STD_BUTTON_NAMES, type FlightMode, type Settings } from './settings';
+import { storage } from './storage';
 
 export interface TutorialHost {
   quad: Quad;
@@ -371,7 +372,8 @@ export class Tutorial {
   private course: TutorialCourseId = 'angle';
   private doneAt = -1;
   private progress = 0;
-  private prevMode: FlightMode = 'angle';
+  mode: FlightMode | null = null;
+  unlimited = false;
   private state: StepState = { startPos: new Vector3(), startRight: new Vector3(), yawAcc: 0, leftTurn: 0, rightTurn: 0, airborne: false, lastHeading: 0, hold: 0, startDist: 1 };
 
   private panel: HTMLElement;
@@ -380,6 +382,7 @@ export class Tutorial {
   private textEl: HTMLElement;
   private tipEl: HTMLElement;
   private warnEl: HTMLElement;
+  private limitButton: HTMLButtonElement;
   private bar: HTMLElement;
   private nextEl: HTMLButtonElement;
   private courseEl: HTMLButtonElement;
@@ -396,6 +399,7 @@ export class Tutorial {
       <div class="tut-text"></div>
       <div class="tut-tip"></div>
       <div class="tut-warn hidden"></div>
+      <button class="tut-limit hidden">練習中だけ出力上限を100%にしてやり直す</button>
       <div class="tut-bar"><div></div></div>
       <button class="tut-next primary"></button>`;
     document.body.append(this.panel);
@@ -405,6 +409,11 @@ export class Tutorial {
     this.textEl = q('.tut-text');
     this.tipEl = q('.tut-tip');
     this.warnEl = q('.tut-warn');
+    this.limitButton = q('.tut-limit');
+    this.limitButton.addEventListener('click', () => {
+      this.unlimited = true;
+      this.goto(this.steps.findIndex((step) => step.reset));
+    });
     this.bar = q('.tut-bar > div');
     this.nextEl = q('.tut-next');
     this.nextEl.addEventListener('click', () => this.next());
@@ -434,7 +443,7 @@ export class Tutorial {
 
   /** Shows the welcome dialog on the very first visit. */
   offerIfFirstVisit(): void {
-    if (localStorage.getItem(OFFERED_KEY)) return;
+    if (storage.getItem(OFFERED_KEY)) return;
     this.offering = true;
     this.welcome.classList.remove('hidden');
     this.renderWelcome();
@@ -459,7 +468,7 @@ export class Tutorial {
   private dismissOffer(): void {
     this.offering = false;
     this.welcome.classList.add('hidden');
-    localStorage.setItem(OFFERED_KEY, '1');
+    storage.setItem(OFFERED_KEY, '1');
   }
 
   /** The course "T" starts: acro once the angle course is done, otherwise angle. */
@@ -469,7 +478,7 @@ export class Tutorial {
 
   private get done(): TutorialCourseId[] {
     try {
-      const v = JSON.parse(localStorage.getItem(DONE_KEY) ?? '[]');
+      const v = JSON.parse(storage.getItem(DONE_KEY) ?? '[]');
       return Array.isArray(v) ? v.filter((x): x is TutorialCourseId => x === 'angle' || x === 'acro') : [];
     } catch {
       return [];
@@ -478,12 +487,11 @@ export class Tutorial {
 
   private markDone(c: TutorialCourseId): void {
     const d = this.done;
-    if (!d.includes(c)) localStorage.setItem(DONE_KEY, JSON.stringify([...d, c]));
+    if (!d.includes(c)) storage.setItem(DONE_KEY, JSON.stringify([...d, c]));
   }
 
   start(course: TutorialCourseId = this.suggestedCourse): void {
     this.dismissOffer();
-    if (!this.active) this.prevMode = this.h.settings.sim.mode;
     this.active = true;
     this.course = course;
     this.panel.classList.remove('hidden');
@@ -494,9 +502,9 @@ export class Tutorial {
   stop(): void {
     if (!this.active) return;
     this.active = false;
+    this.unlimited = false;
     this.panel.classList.add('hidden');
-    this.h.settings.sim.mode = this.prevMode;
-    saveSettings(this.h.settings);
+    this.mode = null;
     this.h.applySettings();
     this.h.resetDrone();
   }
@@ -536,11 +544,9 @@ export class Tutorial {
     this.doneAt = -1;
     this.progress = 0;
     const st = this.step;
-    if (st.mode) {
-      this.h.settings.sim.mode = st.mode;
-      saveSettings(this.h.settings);
-    }
-    if (st.reset) this.h.resetDrone();
+    if (i === 0) this.mode = this.course;
+    if (st.mode) this.mode = st.mode;
+    if (i === 0 || st.reset) this.h.resetDrone();
     this.initState();
     this.render();
   }
@@ -640,9 +646,16 @@ export class Tutorial {
     if (n.device !== this.lastSource) this.render();
     const st = this.step;
     // Safety interlock: after a reset the motors stay off until the throttle is lowered.
-    const warn = st.info ? '' : this.blocker(n);
+    const { twr, elevation } = this.h.quad;
+    const required = hoverThrottle(twr, elevation);
+    const limit = this.h.settings.fc.throttleLimitPercent;
+    const limited = !st.info && !this.unlimited && limit <= required;
+    this.limitButton.classList.toggle('hidden', !limited);
+    const warn = limited
+      ? `出力上限が${Math.round(limit * 100)}%のため上昇できません。ホバリングには約${Math.round(required * 100)}%の出力が必要です。`
+      : st.info ? '' : this.blocker(n);
     this.warnEl.classList.toggle('hidden', !warn);
-    if (warn) this.warnEl.textContent = warn;
+    if (warn && this.warnEl.textContent !== warn) this.warnEl.textContent = warn;
     if (!running || st.info || !st.check) return;
     if (this.doneAt >= 0) {
       if (performance.now() - this.doneAt > 1300) this.goto(this.index + 1);

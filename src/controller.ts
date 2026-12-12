@@ -31,10 +31,9 @@ export function trainerLimit(rate: number, angle: number, currentRate: number, l
 }
 
 /** Converts stick input into a body-frame rate setpoint (rad/s), depending on flight mode. */
-export function rateSetpoint(st: Sticks, quad: Quad, s: Settings, out: Vector3): Vector3 {
+export function rateSetpoint(st: Sticks, quad: Quad, s: Settings, out: Vector3, mode = s.sim.mode): Vector3 {
   const yawRate = actualRate(st.yaw, s.rates.yaw) * DEG;
   let rollRate: number, pitchRate: number;
-  const mode = s.sim.mode;
   // attitude: roll right +, pitch nose-down (forward) +
   const up = quad.upInBody(_up);
   const roll = Math.atan2(-up.x, up.y);

@@ -7,14 +7,16 @@ import { DemoMode } from './demo';
 import { createDroneModel } from './droneModel';
 import { fmtTime, Hud } from './hud';
 import { InputManager } from './input';
+import { flightDelta, FrameStats } from './frames';
 import { Quad } from './quad';
 import { CameraStabilizer, stabFovScale } from './stabilizer';
 import { ChaseHeading } from './chaseCam';
+import { gateDirection } from './race';
 import { courseById, type Course } from './courses';
 import { recordKey } from './track';
 import { RaceTracker } from './race';
 import { BestLaps } from './records';
-import { fcThrottle, fcThrottleInverse } from './fc';
+import { fcThrottle, fcThrottleInverse, thrCurve } from './fc';
 import { FLIGHT_MODES, loadSettings, saveSettings, STD_BUTTON_NAMES, type ButtonAction, type FlightMode, type ViewMode } from './settings';
 import { Tutorial, type TutorialCourseId } from './tutorial';
 import { SettingsUI } from './ui';
@@ -23,7 +25,10 @@ import { indoorZones } from './scenery';
 import { configureWind, effectiveWind, WindGrid, WindModel, type WindGridMessage } from './wind';
 
 const PHYSICS_DT = 1 / 1000;
-const MAX_FRAME_DT = 0.05;
+const frames = new FrameStats();
+let resolutionLimit = 0;
+let adaptive = false;
+let renderDirty = true;
 const VIEWS: ViewMode[] = ['fpv', 'chase', 'los'];
 
 const settings = loadSettings();
@@ -41,7 +46,7 @@ const scene = new THREE.Scene();
 // the course decides the world, gates, start, pilot spot and elevation (air density)
 let course = courseById(settings.courseId);
 let world = buildWorld(scene, course, settings.sim.gateSize);
-const bestLaps = new BestLaps(localStorage);
+const bestLaps = new BestLaps();
 
 const quad = new Quad();
 // wind: the course's prevailing wind; the grid around the buildings is solved in a worker
@@ -97,6 +102,7 @@ const motorRpm = [0, 0, 0, 0];
 
 // ---------------------------------------------------------------- state
 let paused = false;
+let lostDevice = '';
 let simTime = 0;
 let flightTime = 0;
 let flash = '';
@@ -113,6 +119,7 @@ function showFlash(msg: string): void {
 }
 
 function resetDrone(): void {
+  renderDirty = true;
   quad.reset(world.start.pos, world.start.yaw);
   race.reset();
   flightTime = 0;
@@ -126,6 +133,14 @@ function resetDrone(): void {
 function applySettings(): void {
   // other gates: the gates (and their colliders and the demo's path) are rebuilt with the world
   if (world.gateSize !== settings.sim.gateSize) rebuildWorld(course);
+  const battery = settings.sim.battery && !tutorial.active;
+  if (quad.mass !== settings.quad.mass || quad.twr !== settings.quad.twr ||
+      quad.motorTau !== settings.quad.motorTau || quad.dragScale !== settings.quad.dragScale ||
+      quad.elevation !== course.elevation || quad.batteryEnabled !== battery ||
+      quad.vbatSagComp !== settings.fc.vbatSagComp) {
+    hover.value = NaN;
+    hover.stable = 0;
+  }
   quad.configure({ ...settings.quad, ...settings.sim, vbatSagComp: settings.fc.vbatSagComp, elevation: course.elevation, groundCover: course.surface });
   applyWind();
   const ov = tutorial.overrides;
@@ -135,11 +150,17 @@ function applySettings(): void {
   fpvMount.rotation.set(THREE.MathUtils.degToRad(settings.quad.cameraTilt), 0, 0);
   stabilizer.reset();
   world.sun.castShadow = settings.graphics.shadows;
-  renderer.setPixelRatio(settings.graphics.pixelRatio);
+  if (resolutionLimit !== settings.graphics.pixelRatio || adaptive !== settings.graphics.adaptive) {
+    resolutionLimit = settings.graphics.pixelRatio;
+    adaptive = settings.graphics.adaptive;
+    frames.reset();
+    renderer.setPixelRatio(resolutionLimit);
+  }
   onResize();
 }
 
 function onResize(): void {
+  renderDirty = true;
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h);
   const aspect = w / h;
@@ -153,8 +174,13 @@ function onResize(): void {
   extCam.updateProjectionMatrix();
 }
 window.addEventListener('resize', onResize);
+renderer.domElement.addEventListener('webglcontextrestored', onResize);
 
 const ui = new SettingsUI(settings, input, applySettings);
+ui.frameInfo = () => {
+  const timing = frames.p95 ? `　直近のフレーム時間　95%点 ${(frames.p95 * 1000).toFixed(1)} ms ／ 99%点 ${(frames.p99 * 1000).toFixed(1)} ms` : '';
+  return `現在の描画倍率 ×${renderer.getPixelRatio().toFixed(2)}${timing}`;
+};
 const tutorial = new Tutorial({
   quad,
   settings,
@@ -178,14 +204,22 @@ const demo = new DemoMode({
   cameraTilt: () => settings.quad.cameraTilt,
 });
 tutorial.onDemo = () => startDemo();
+ui.flightMode = () => tutorial.mode ?? settings.sim.mode;
+ui.setFlightMode = (mode) => {
+  if (tutorial.active) tutorial.mode = mode;
+  else settings.sim.mode = mode;
+};
 function startDemo(): void {
   if (tutorial.active) tutorial.stop();
   paused = false;
+  lostDevice = '';
   demo.start();
 }
 /** Starts a tutorial course (default: angle until it is done, then acro). */
 function startTutorial(course?: TutorialCourseId): void {
   demo.stop();
+  paused = false;
+  lostDevice = '';
   tutorial.start(course);
 }
 /**
@@ -207,6 +241,7 @@ function rebuildWorld(next: Course): void {
   course = next;
   settings.courseId = course.id;
   world = buildWorld(scene, course, settings.sim.gateSize);
+  frames.reset();
   race.gates = world.gates;
   race.best = bestLaps.get(recordKey(course, world.gateSize));
   resetDrone();
@@ -224,7 +259,14 @@ ui.onStartDemo = () => {
   startDemo();
 };
 
+input.flightEnabled = () => !paused && !ui.open && !tutorial.offering && !document.hidden;
+input.onDeviceLost = (name) => {
+  if (tutorial.offering) return;
+  lostDevice = name;
+  paused = true;
+};
 input.onAction = (a) => {
+  if (lostDevice && a !== 'menu' && a !== 'pause') return;
   if (!ui.open && tutorial.handleAction(a)) return;
   if (a === 'menu') {
     ui.toggle();
@@ -245,10 +287,11 @@ input.onAction = (a) => {
       else resetDrone();
       break;
     case 'mode': {
-      const from = settings.sim.mode;
-      settings.sim.mode = FLIGHT_MODES[(FLIGHT_MODES.indexOf(from) + 1) % FLIGHT_MODES.length];
-      saveSettings(settings);
-      showFlash(MODE_OSD[settings.sim.mode]);
+      const from = ui.flightMode();
+      const mode = FLIGHT_MODES[(FLIGHT_MODES.indexOf(from) + 1) % FLIGHT_MODES.length];
+      ui.setFlightMode(mode);
+      if (!tutorial.active) saveSettings(settings);
+      showFlash(MODE_OSD[mode]);
       break;
     }
     case 'turtle':
@@ -265,6 +308,15 @@ input.onAction = (a) => {
       saveSettings(settings);
       break;
     case 'pause':
+      if (lostDevice && settings.input.source === 'auto' && settings.input.gamepadIndex >= 0 && !input.getGamepad()) {
+        showFlash('Esc で入力機器を選択');
+        break;
+      }
+      if (lostDevice && input.source === 'gamepad' && !input.neutral()) {
+        showFlash('スロットルを下げてスティックを中央に');
+        break;
+      }
+      lostDevice = '';
       paused = !paused;
       break;
     case 'mute':
@@ -350,8 +402,8 @@ function stepPhysics(dt: number): void {
     let throttle: number;
     if (demo.active) throttle = demo.control(h, rateSp);
     else {
-      rateSetpoint(input.sticks, quad, settings, rateSp);
-      throttle = fcThrottle(input.sticks.throttle, settings.fc);
+      rateSetpoint(input.sticks, quad, settings, rateSp, tutorial.mode ?? settings.sim.mode);
+      throttle = tutorial.unlimited ? thrCurve(input.sticks.throttle, settings.fc) : fcThrottle(input.sticks.throttle, settings.fc);
     }
     lastMixerThrottle = throttle;
     // turtle: stick direction in the body frame (right = +x, forward = -z)
@@ -363,7 +415,7 @@ function stepPhysics(dt: number): void {
     simTime += h;
     acc -= h;
     if (!quad.crashed) {
-      const ev = race.update(prevPos, quad.pos, simTime);
+      const ev = race.update(prevPos, quad.pos, simTime, !tutorial.active);
       if (ev?.kind === 'start') showFlash('GO!');
       else if (ev?.kind === 'lap') {
         if (demo.active) showFlash(`DEMO LAP ${fmtTime(ev.time)}`);
@@ -414,7 +466,7 @@ function updateCameras(dt: number): THREE.Camera {
     const fwd = chaseHeading.update(quad.q, dt);
     chaseTarget.copy(quad.pos).addScaledVector(fwd, -2.2).add(new THREE.Vector3(0, 0.8, 0));
     chaseTarget.y = Math.max(chaseTarget.y, 0.3);
-    extCam.position.lerp(chaseTarget, 1 - Math.exp(-dt * 10));
+    extCam.position.lerp(chaseTarget, dt === 0 ? 1 : 1 - Math.exp(-dt * 10));
     extCam.fov = 75;
     extCam.lookAt(quad.pos);
   } else {
@@ -504,45 +556,12 @@ function measureHover(dt: number): void {
 ui.bestLap = (id) => bestLaps.get(recordKey(courseById(id), settings.sim.gateSize));
 ui.hoverMeasurement = () => (isFinite(hover.value) ? { mixer: hover.value, live: hover.stable > 2 } : null);
 
-let last = performance.now();
-function frame(now: number): void {
-  requestAnimationFrame(frame);
-  const rawDt = (now - last) / 1000;
-  last = now;
-  const dt = Math.min(MAX_FRAME_DT, Math.max(0, rawDt));
-  if (rawDt > 0) fps += (1 / rawDt - fps) * 0.05;
-
-  input.update(dt);
-  ui.update();
-  updateHint();
-  if (!ui.open) demo.update();
-
-  // arming: lower throttle to arm after reset
-  // like Betaflight's small_angle check: no arming while tilted more than 25° (e.g. upside down)
-  const level = quad.upInBody(_up).y > Math.cos(THREE.MathUtils.degToRad(25));
-  const canArm = !demo.active && !quad.armed && !quad.crashed && !turtleOn && level;
-  const needThrottleDown = canArm && input.sticks.throttle >= 0.05;
-  // auto-arm (stands in for the arm switch): throttle low and the other sticks centred, so a stick
-  // still held over (e.g. from turtle mode) can't make airmode tumble the quad the moment it arms
-  const sticksCentred = Math.max(Math.abs(input.sticks.roll), Math.abs(input.sticks.pitch), Math.abs(input.sticks.yaw)) < 0.2;
-  if (canArm && input.sticks.throttle < 0.05 && sticksCentred) quad.armed = true;
-
-  const running = !paused && !ui.open && !tutorial.offering;
-  if (running) {
-    stepPhysics(dt);
-    if (quad.armed) flightTime += dt;
-    measureHover(dt);
-    checkCapAlarm();
-    updateRecovery(dt);
-  }
-  tutorial.update(dt, running);
-
-  // visuals
+function renderFlight(dt: number): void {
   droneRoot.position.copy(quad.pos);
   droneRoot.quaternion.copy(quad.q);
   model.props.forEach((p, i) => {
     const dir = i === 0 || i === 3 ? 1 : -1;
-    p.rotation.y += dir * quad.motor[i] * dt * 300 * (running ? 1 : 0);
+    p.rotation.y += dir * quad.motor[i] * dt * 300;
     p.visible = quad.motor[i] < 0.15;
     const disc = model.discs[i];
     (disc.material as THREE.MeshBasicMaterial).opacity = Math.min(0.35, quad.motor[i] * 1.2);
@@ -553,8 +572,57 @@ function frame(now: number): void {
   cam.updateMatrixWorld();
   cam.getWorldPosition(camPos);
   updateWorld(world, camPos, simTime, model.group.visible);
-  for (const sock of world.windsocks) sock.update(wind, running ? dt : 0);
+  for (const sock of world.windsocks) sock.update(wind, dt);
   renderer.render(scene, cam);
+  renderDirty = false;
+}
+
+let last = performance.now();
+let wasRunning = false;
+document.addEventListener('visibilitychange', () => {
+  last = performance.now();
+  wasRunning = false;
+  renderDirty = true;
+});
+function frame(now: number): void {
+  requestAnimationFrame(frame);
+  const rawDt = (now - last) / 1000;
+  last = now;
+  const dt = wasRunning ? flightDelta(rawDt) : 0;
+
+  input.update(dt);
+  ui.update();
+  updateHint();
+  const running = input.flightEnabled();
+  if (running) demo.update();
+
+  // arming: lower throttle to arm after reset
+  // like Betaflight's small_angle check: no arming while tilted more than 25° (e.g. upside down)
+  const level = quad.upInBody(_up).y > Math.cos(THREE.MathUtils.degToRad(25));
+  const canArm = running && !demo.active && !quad.armed && !quad.crashed && !turtleOn && level;
+  const needThrottleDown = canArm && input.sticks.throttle >= 0.05;
+  // auto-arm (stands in for the arm switch): throttle low and the other sticks centred, so a stick
+  // still held over (e.g. from turtle mode) can't make airmode tumble the quad the moment it arms
+  if (canArm && input.neutral()) quad.armed = true;
+
+  if (running) {
+    if (wasRunning && rawDt > 0) {
+      fps += (1 / rawDt - fps) * 0.05;
+      const ratio = renderer.getPixelRatio();
+      const next = frames.sample(rawDt, ratio, resolutionLimit, adaptive);
+      if (next !== ratio) renderer.setPixelRatio(next);
+    }
+    stepPhysics(dt);
+    if (quad.armed) flightTime += dt;
+    measureHover(dt);
+    checkCapAlarm();
+    updateRecovery(dt);
+  }
+  tutorial.update(dt, running);
+
+  // Keep polling controllers and drawing HUD alerts while reusing the paused 3D image.
+  if (running || renderDirty || lastView !== settings.sim.view) renderFlight(running ? dt : 0);
+  wasRunning = running;
 
   // sound
   const fpv = settings.sim.view === 'fpv';
@@ -582,7 +650,7 @@ function frame(now: number): void {
   hud.draw({
     horizon: fpvView && settings.osd.horizon ? { roll: -_euler.z, pitch: _euler.x } : null,
     sidebars: fpvView && settings.osd.sidebars,
-    mode: demo.active ? 'DEMO' : turtleOn ? 'TURTLE' : MODE_OSD[settings.sim.mode],
+    mode: demo.active ? 'DEMO' : turtleOn ? 'TURTLE' : MODE_OSD[ui.flightMode()],
     // decided once the quad has come to rest, so it does not flicker while it tumbles. Resting upright
     // re-arms by itself (updateRecovery); on its back or side it needs turtle mode or a reset.
     crashHint:
@@ -615,6 +683,7 @@ function frame(now: number): void {
     bestLap: race.best,
     laps: race.laps.length,
     nextGate: race.next,
+    gateDirection: settings.sim.gateGuide ? gateDirection(world.gates[race.next], fpv ? fpvCam : extCam) : null,
     gateCount: world.gates.length,
     raceStarted: race.started,
     flash,
@@ -623,7 +692,7 @@ function frame(now: number): void {
     fps,
     soundHint: settings.audio.enabled && !audio.started,
     sticks: tutorial.active || settings.sim.showSticks ? (demo.active ? demoSticks() : input.sticks) : null,
-    banner: demo.active ? demoBanner() : '',
+    banner: lostDevice ? `切断：${lostDevice.slice(0, 22)}　Esc で入力機器を確認・P で再開` : demo.active ? demoBanner() : '',
   });
 }
 

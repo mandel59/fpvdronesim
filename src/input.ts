@@ -21,17 +21,47 @@ const KEY_ACTIONS: Record<string, Action> = {
 
 const FLIGHT_KEYS = new Set(['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']);
 
+/** A partial sweep belongs to one device. Only committing it changes the saved profile. */
+export class Calibration {
+  private min: number[] = [];
+  private max: number[] = [];
+
+  constructor(private pad: Gamepad, private profile: InputProfile) {}
+
+  sample(pad: Gamepad | null, profile: InputProfile | null): boolean {
+    if (!pad || pad.id !== this.pad.id || pad.index !== this.pad.index || profile !== this.profile) return false;
+    pad.axes.forEach((v, i) => {
+      this.min[i] = Math.min(this.min[i] ?? v, v);
+      this.max[i] = Math.max(this.max[i] ?? v, v);
+    });
+    return true;
+  }
+
+  commit(pad: Gamepad | null, profile: InputProfile | null): boolean {
+    if (!this.sample(pad, profile)) return false;
+    for (let i = 0; i < this.min.length; i++) {
+      if (this.max[i] - this.min[i] < .2) continue;
+      this.profile.calibMin[i] = this.min[i];
+      this.profile.calibMax[i] = this.max[i];
+    }
+    return true;
+  }
+}
+
 export class InputManager {
   sticks: Sticks = { throttle: 0, yaw: 0, pitch: 0, roll: 0 };
   source: 'gamepad' | 'keyboard' = 'keyboard';
   gamepadName = '';
   onAction: (a: Action) => void = () => {};
+  onDeviceLost: (name: string) => void = () => {};
+  flightEnabled = () => true;
   /** Set while the settings UI is detecting a button, so presses are not treated as actions. */
   suppressButtons = false;
 
   private keys = new Set<string>();
   private kb: Sticks = { throttle: 0, yaw: 0, pitch: 0, roll: 0 };
   private prevButtons: boolean[] = [];
+  private padIndex = -1;
 
   constructor(private settings: Settings) {
     window.addEventListener('keydown', (e) => {
@@ -44,18 +74,33 @@ export class InputManager {
       }
       if (FLIGHT_KEYS.has(e.code) || e.code === 'Tab') e.preventDefault();
       if (!e.repeat && KEY_ACTIONS[e.code]) this.onAction(KEY_ACTIONS[e.code]);
-      this.keys.add(e.code);
+      if (FLIGHT_KEYS.has(e.code) && !e.repeat && this.flightEnabled()) this.keys.add(e.code);
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => this.keys.clear());
     window.addEventListener('gamepadconnected', (e) => this.profileFor(e.gamepad));
+    window.addEventListener('gamepaddisconnected', (e) => {
+      if (e.gamepad.index === this.padIndex) this.loseDevice();
+    });
+  }
+
+  private loseDevice(): void {
+    this.padIndex = -1;
+    this.prevButtons = [];
+    this.kb.throttle = 0;
+    this.onDeviceLost(this.gamepadName);
+  }
+
+  neutral(): boolean {
+    const { throttle, roll, pitch, yaw } = this.sticks;
+    return throttle < .05 && Math.max(Math.abs(roll), Math.abs(pitch), Math.abs(yaw)) < .2;
   }
 
   getGamepad(): Gamepad | null {
     if (!navigator.getGamepads) return null;
     const pads = navigator.getGamepads();
     const want = this.settings.input.gamepadIndex;
-    if (want >= 0 && pads[want]) return pads[want];
+    if (want >= 0) return pads[want]?.connected ? pads[want] : null;
     for (const p of pads) if (p && p.connected) return p;
     return null;
   }
@@ -76,11 +121,6 @@ export class InputManager {
   activeProfile(): InputProfile | null {
     const pad = this.getGamepad();
     return pad ? this.profileFor(pad) : null;
-  }
-
-  /** Raw axes of the active gamepad (empty when none). */
-  rawAxes(): readonly number[] {
-    return this.getGamepad()?.axes ?? [];
   }
 
   /** Calibrated axis value in -1..1. */
@@ -118,13 +158,23 @@ export class InputManager {
 
   update(dt: number): void {
     const pad = this.settings.input.source === 'auto' ? this.getGamepad() : null;
+    // Also detect a change between polls, including a replacement at the same index.
+    if (this.padIndex >= 0 && (pad?.index !== this.padIndex || pad.id !== this.gamepadName)) {
+      if (navigator.getGamepads?.()[this.padIndex]?.id === this.gamepadName && !this.flightEnabled()) {
+        this.padIndex = -1; // deliberate selection in the menu
+        this.kb.throttle = 0;
+      } else this.loseDevice();
+    }
+    if (!this.flightEnabled() || pad) this.keys.clear();
     if (pad) {
+      const changed = pad.index !== this.padIndex;
+      this.padIndex = pad.index;
       this.source = 'gamepad';
       this.gamepadName = pad.id;
       const p = this.profileFor(pad);
       for (const ch of CHANNELS) this.sticks[ch] = this.txValue(p, ch, this.channelValue(pad, ch));
       const btn = pad.buttons.map((b) => b.pressed);
-      if (!this.suppressButtons) {
+      if (!changed && !this.suppressButtons) {
         for (const a of BUTTON_ACTIONS) {
           const i = p.buttons[a];
           if (i >= 0 && btn[i] && !this.prevButtons[i]) this.onAction(a);
@@ -135,6 +185,11 @@ export class InputManager {
     }
     this.source = 'keyboard';
     this.gamepadName = '';
+    if (!this.flightEnabled()) {
+      this.kb.yaw = this.kb.pitch = this.kb.roll = 0;
+      Object.assign(this.sticks, this.kb);
+      return;
+    }
     const k = (c: string) => (this.keys.has(c) ? 1 : 0);
     const ramp = (cur: number, target: number, rate: number) => {
       const d = target - cur;
@@ -151,10 +206,12 @@ export class InputManager {
 
   resetKeyboardThrottle(): void {
     this.kb.throttle = 0;
+    if (this.source === 'keyboard') this.sticks.throttle = 0;
   }
 
   setKeyboardThrottle(v: number): void {
-    this.kb.throttle = clamp(v, 0, 1);
+    this.kb.throttle = this.keys.has('Space') ? 0 : clamp(v, 0, 1);
+    if (this.source === 'keyboard') this.sticks.throttle = this.kb.throttle;
   }
 
   /** True while any keyboard flight key is held. */

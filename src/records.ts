@@ -1,4 +1,5 @@
 import { DEFAULT_COURSE_ID } from './courses';
+import { storage } from './storage';
 
 /** The parts of Storage the records need (localStorage in the app, a stub in tests). */
 export interface KeyValueStore {
@@ -15,7 +16,7 @@ const LEGACY_KEY = 'fpvdronesim.bestLap';
 export class BestLaps {
   private laps: Record<string, number> = {};
 
-  constructor(private store: KeyValueStore) {
+  constructor(private store: KeyValueStore = storage) {
     try {
       const raw = JSON.parse(store.getItem(KEY) ?? '{}');
       if (raw && typeof raw === 'object') {
@@ -24,11 +25,15 @@ export class BestLaps {
     } catch {
       // corrupt: start fresh
     }
-    const legacy = Number(store.getItem(LEGACY_KEY));
-    if (legacy > 0 && isFinite(legacy)) {
-      if (!(DEFAULT_COURSE_ID in this.laps) || legacy < this.laps[DEFAULT_COURSE_ID]) this.laps[DEFAULT_COURSE_ID] = legacy;
-      store.removeItem(LEGACY_KEY);
-      this.save();
+    try {
+      const legacy = Number(store.getItem(LEGACY_KEY));
+      if (legacy > 0 && isFinite(legacy)) {
+        if (legacy < this.get(DEFAULT_COURSE_ID)) this.laps[DEFAULT_COURSE_ID] = legacy;
+        store.setItem(KEY, JSON.stringify(this.laps));
+        store.removeItem(LEGACY_KEY);
+      }
+    } catch {
+      // Retry the migration on the next visit.
     }
   }
 

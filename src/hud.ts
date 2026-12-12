@@ -29,6 +29,7 @@ export interface HudInfo {
   bestLap: number;
   laps: number;
   nextGate: number;
+  gateDirection: number | null;
   gateCount: number;
   raceStarted: boolean;
   flash: string;
@@ -229,10 +230,33 @@ export class Hud {
       const sub = `LAST ${h.lastLap !== undefined ? fmtTime(h.lastLap) : '--:--.--'}   BEST ${fmtTime(h.bestLap)}`;
       this.text(sub, W / 2, pad + line, 'center', 16, '#ddd');
     } else {
-      this.text('ゲート1を通過でスタート', W / 2, pad, 'center', 20, '#ddd');
+      this.text(h.nextGate ? '練習中 ・ ゲート1から計測' : 'ゲート1を通過でスタート', W / 2, pad, 'center', 20, '#ddd');
       if (isFinite(h.bestLap)) this.text(`BEST ${fmtTime(h.bestLap)}`, W / 2, pad + line, 'center', 16, '#ddd');
     }
     this.text(`GATE ${h.nextGate + 1}/${h.gateCount}`, W / 2, pad + line * 2, 'center', 16, '#6f6');
+    if (h.gateDirection !== null) {
+      const x = Math.cos(h.gateDirection), y = Math.sin(h.gateDirection);
+      // Inset an ellipse to keep the cue clear of the telemetry in the corners.
+      const radius = 1 / Math.hypot(x / (.44 * W), y / (.29 * H));
+      const cx = W / 2 + x * radius, cy = H / 2 + y * radius;
+      g.save();
+      g.translate(cx, cy);
+      g.rotate(h.gateDirection);
+      g.scale(k, k);
+      g.beginPath();
+      g.moveTo(15, 0);
+      g.lineTo(-11, 12);
+      g.lineTo(-5, 0);
+      g.lineTo(-11, -12);
+      g.closePath();
+      g.lineWidth = 4;
+      g.strokeStyle = '#102431';
+      g.fillStyle = '#66ff88';
+      g.stroke();
+      g.fill();
+      g.restore();
+      this.text(String(h.nextGate + 1), cx - 29 * k * x, cy - 29 * k * y, 'center', 19, '#80ff9c');
+    }
 
     // top-right: battery
     if (h.batteryEnabled) {

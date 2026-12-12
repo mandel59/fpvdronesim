@@ -1,13 +1,14 @@
 import { COURSES, courseById, DEFAULT_COURSE_ID, lapLength } from './courses';
 import { compassName } from './wind';
+import { storage } from './storage';
 import { GATE_SIZES } from './track';
 
 /** Labels for the gate size choices. */
 const GATE_NOTE: Record<number, string> = { 1.5: '（実機の標準・MultiGP 5 ft）', 1.8: '（従来の大きさ）', 2.4: '（大・既定）', 3: '（特大）' };
 import { applyPreset, matchingPreset, PRESETS } from './presets';
 import { fmtTime } from './hud';
-import { airDensityRatio } from './quad';
-import type { InputManager } from './input';
+import { airDensityRatio, hoverThrottle } from './quad';
+import { Calibration, type InputManager } from './input';
 import { actualRate } from './rates';
 import { fcThrottle, fcThrottleInverse, thrMidForMixer, type ThrottleLimitType } from './fc';
 import type { StabMode } from './stabilizer';
@@ -207,12 +208,16 @@ export class SettingsUI {
   /** the course was changed (the app rebuilds the world in place) */
   onCourseChange: (id: string) => void = () => {};
   onStartDemo: () => void = () => {};
+  frameInfo = () => '';
+  flightMode = () => this.s.sim.mode;
+  setFlightMode = (mode: FlightMode) => { this.s.sim.mode = mode; };
   /** best lap on a course (seconds, Infinity when none), provided by the app */
   bestLap: (courseId: string) => number = () => Infinity;
   private refreshers: (() => void)[] = [];
   private live: (() => void)[] = [];
   private detect: Detect | null = null;
-  private calibrating = false;
+  private calibration: Calibration | null = null;
+  private calBtn!: HTMLButtonElement;
   private statusEl!: HTMLElement;
   private licensesEl!: HTMLElement;
   private licensesLoaded = false;
@@ -228,7 +233,10 @@ export class SettingsUI {
     document.body.append(this.root);
     this.build();
     window.addEventListener('gamepadconnected', () => this.refreshPads());
-    window.addEventListener('gamepaddisconnected', () => this.refreshPads());
+    window.addEventListener('gamepaddisconnected', () => {
+      this.refreshPads();
+      this.checkDevice();
+    });
   }
 
   toggle(force?: boolean): void {
@@ -239,12 +247,13 @@ export class SettingsUI {
       this.refreshAll();
     } else {
       this.detect = null;
-      this.calibrating = false;
+      this.cancelCalibration();
       this.input.suppressButtons = false;
     }
   }
 
   private changed(): void {
+    this.checkDevice();
     saveSettings(this.s);
     this.onChange();
   }
@@ -376,6 +385,8 @@ export class SettingsUI {
       bar.append(b);
       body.append(page);
     });
+    const storageWarning = el('span', { className: 'hint warn', textContent: '保存に失敗しました。未保存の変更はこのページを閉じると失われます。' });
+    this.live.push(() => storageWarning.classList.toggle('hidden', storage.persistent));
     const footer = el('div', { className: 'footer' }, [
       this.button('すべて初期化', () => {
         if (!confirm('すべての設定を初期値に戻しますか？')) return;
@@ -390,6 +401,7 @@ export class SettingsUI {
         this.refreshAll();
         this.changed();
       }),
+      storageWarning,
       this.button('閉じる (Esc)', () => this.toggle(false), 'primary'),
     ]);
     const panel = el('div', { className: 'panel' }, [el('h1', { textContent: 'FPV Drone Sim 設定' }), bar, body, footer]);
@@ -427,6 +439,7 @@ export class SettingsUI {
       presets.append(
         this.button(p.label, () => {
           if (!this.input.activeProfile()) return;
+          this.cancelCalibration();
           Object.assign(this.prof(), p.profile());
           this.refreshAll();
           this.changed();
@@ -503,27 +516,29 @@ export class SettingsUI {
     page.append(trigRow);
 
     // calibration
-    const calBtn = this.button('キャリブレーション開始', () => {
-      if (!this.input.activeProfile()) return;
-      if (!this.calibrating) {
-        this.calibrating = true;
-        this.prof().calibMin = [];
-        this.prof().calibMax = [];
-        calBtn.textContent = 'キャリブレーション完了';
-        this.statusEl.textContent = '全てのスティックを端から端まで大きく回してから「完了」を押してください。';
-      } else {
-        this.calibrating = false;
-        calBtn.textContent = 'キャリブレーション開始';
+    this.calBtn = this.button('キャリブレーション開始', () => {
+      const pad = this.input.getGamepad(), profile = this.input.activeProfile();
+      if (this.calibration) {
+        const saved = this.calibration.commit(pad, profile);
+        this.cancelCalibration();
+        if (!saved) return;
         this.statusEl.textContent = 'キャリブレーションを保存しました。';
         this.changed();
+      } else if (pad && profile) {
+        this.calibration = new Calibration(pad, profile);
+        this.calibration.sample(pad, profile);
+        this.calBtn.textContent = 'キャリブレーション完了';
+        this.statusEl.textContent = '全てのスティックを端から端まで大きく回してから「完了」を押してください。';
       }
     });
     const clearCal = this.button('キャリブレーション解除', () => {
+      this.cancelCalibration();
       this.prof().calibMin = [];
       this.prof().calibMax = [];
+      this.statusEl.textContent = 'キャリブレーションを解除しました。';
       this.changed();
     });
-    page.append(el('div', { className: 'row' }, [el('label', { textContent: 'キャリブレーション' }), calBtn, clearCal]));
+    page.append(el('div', { className: 'row' }, [el('label', { textContent: 'キャリブレーション' }), this.calBtn, clearCal]));
     page.append(this.slider('デッドバンド', 0, 0.25, 0.005, () => this.prof().deadband, (v) => (this.prof().deadband = v), (v) => v.toFixed(3), () => this.profDefault().deadband));
 
     // button assignments
@@ -669,8 +684,9 @@ export class SettingsUI {
     sel.append(el('option', { value: '-1', textContent: '自動（最初のデバイス）' }));
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     for (const p of pads) if (p) sel.append(el('option', { value: String(p.index), textContent: `${p.index}: ${p.id}` }));
-    sel.value = String(this.s.input.gamepadIndex);
-    if (sel.selectedIndex < 0) sel.value = '-1';
+    const index = this.s.input.gamepadIndex;
+    if (index >= 0 && !pads[index]) sel.append(el('option', { value: String(index), textContent: `${index}（未接続）` }));
+    sel.value = String(index);
   }
 
   /**
@@ -698,7 +714,8 @@ export class SettingsUI {
 
     // ---- live readout of each stage
     const flow = el('div', { className: 'flow' });
-    page.append(flow);
+    const limitHint = el('div', { className: 'hint warn hidden' });
+    page.append(flow, limitHint);
 
     // ---- composite graph
     const comp = el('canvas', { width: 700, height: 240, className: 'ratecurve' });
@@ -718,7 +735,7 @@ export class SettingsUI {
     const toCenter = this.button('送信機: スティック中央でホバリング', () => {
       const m = this.hoverMeasurement();
       const t = tx();
-      if (!m || !t) return;
+      if (!m || !t || m.mixer > fc.throttleLimitPercent) return;
       // classic hover-throttle curve: straight from bottom to the hover point at centre, then to the top
       const c = Math.floor(CURVE_POINTS / 2);
       const hoverPt = fcThrottleInverse(m.mixer, fc) * 200 - 100;
@@ -807,6 +824,13 @@ export class SettingsUI {
       const t = tx();
       const s = stick();
       const now = throttlePath(s, t, fc);
+      const required = hoverThrottle(this.s.quad.twr, courseById(this.s.courseId).elevation);
+      const limited = fc.throttleLimitPercent <= required;
+      limitHint.classList.toggle('hidden', !limited);
+      if (limited) {
+        const msg = `出力上限が低いため離陸できない場合があります。ホバリングに必要な出力の目安は約${Math.round(required * 100)}%です。下の throttle_limit_% を上げてください。`;
+        if (limitHint.textContent !== msg) limitHint.textContent = msg;
+      }
       const m = this.hoverMeasurement();
       const hoverStick = m ? stickForMixer(m.mixer, t, fc) : null;
       const pct = (v: number) => `${Math.round(v * 100)}%`;
@@ -839,7 +863,7 @@ export class SettingsUI {
         ? `ミキサー ${pct(m.mixer)}${hoverStick !== null ? ` ＝ スティック ${pct(hoverStick)}` : '（現在の設定では届きません）'}${m.live ? '　測定中' : ''}`
         : '未測定：水平・一定高度で 2 秒以上ホバリングすると測れます';
       toMid.disabled = !m || thrMidForMixer(m.mixer, fc) === null;
-      toCenter.disabled = !m || !t;
+      toCenter.disabled = !m || !t || m.mixer > fc.throttleLimitPercent;
       txValues.textContent = t ? `点（スティック 0 / 25 / 50 / 75 / 100 %）: ${t.thrCurve.map((v) => Math.round(v)).join(' / ')}` : '';
       txNote.textContent = !t
         ? 'コントローラー未接続：キーボードの入力は送信機を通りません。'
@@ -927,7 +951,7 @@ export class SettingsUI {
       if (!pad) n.push('コントローラー未接続：① 送信機エクスポはキーボードには適用されません。');
       else if (pad.mapping !== 'standard')
         n.push('RC 送信機を接続中：送信機本体のエクスポやカーブはすでに反映されているので、① は 0 のままにするのがおすすめです（二重にかかります）。');
-      if (this.s.sim.mode === 'angle') n.push('いまはアングルモード：ロール・ピッチの ② レートは効きません（スティック量で傾き角が決まります）。ヨーと ① は効きます。');
+      if (this.flightMode() === 'angle') n.push('いまはアングルモード：ロール・ピッチの ② レートは効きません（スティック量で傾き角が決まります）。ヨーと ① は効きます。');
       notes.textContent = n.join(' ');
       this.drawRates();
     });
@@ -1046,8 +1070,8 @@ export class SettingsUI {
           ['trainer', 'アクロトレーナー（傾き制限つきアクロ）'],
           ['acro', 'アクロ（Rate）'],
         ],
-        () => sim.mode,
-        (v) => (sim.mode = v),
+        () => this.flightMode(),
+        (v) => this.setFlightMode(v),
         () => this.D.sim.mode,
       ),
       el('p', {
@@ -1066,6 +1090,12 @@ export class SettingsUI {
     const q = this.s.quad;
     const v = this.s.video;
     const gr = this.s.graphics;
+    const stats = el('p', { className: 'hint' });
+    this.live.push(() => {
+      if (stats.parentElement?.classList.contains('hidden')) return;
+      const text = this.frameInfo();
+      if (stats.textContent !== text) stats.textContent = text;
+    });
     return el('div', {}, [
       this.select('視点', [['fpv', 'FPV'], ['chase', '追従'], ['los', '目視 (LOS)']], () => m.view, (x) => (m.view = x), () => this.D.sim.view),
       el('h3', { textContent: 'FPV カメラ' }),
@@ -1096,6 +1126,9 @@ export class SettingsUI {
       el('h3', { textContent: 'グラフィック' }),
       this.checkbox('影', () => gr.shadows, (x) => (gr.shadows = x), () => this.D.graphics.shadows),
       this.slider('解像度スケール', 0.5, 2, 0.25, () => gr.pixelRatio, (x) => (gr.pixelRatio = x), (x) => `×${x}`, () => this.D.graphics.pixelRatio),
+      this.checkbox('解像度の自動調整', () => gr.adaptive, (x) => (gr.adaptive = x), () => this.D.graphics.adaptive),
+      el('p', { className: 'hint', textContent: '飛行中に描画が重くなると、指定した倍率を上限に3D映像の解像度を下げます。計器の解像度は変わりません。' }),
+      stats,
     ]);
   }
 
@@ -1139,6 +1172,7 @@ export class SettingsUI {
       }),
       el('h3', { textContent: '練習用' }),
       this.checkbox('スティック位置を表示', () => m.showSticks, (x) => (m.showSticks = x), () => this.D.sim.showSticks),
+      this.checkbox('画面外のゲート方向を表示', () => m.gateGuide, (x) => (m.gateGuide = x), () => this.D.sim.gateGuide),
     ]);
   }
 
@@ -1161,7 +1195,10 @@ export class SettingsUI {
         'ゲートの大きさ',
         GATE_SIZES.map((g) => [String(g), `${g} m 角${GATE_NOTE[g] ?? ''}`] as [string, string]),
         () => String(this.s.sim.gateSize),
-        (v) => (this.s.sim.gateSize = Number(v)),
+        (v) => {
+          this.s.sim.gateSize = Number(v);
+          this.refreshAll();
+        },
         () => String(this.D.sim.gateSize),
       ),
       el('p', {
@@ -1216,6 +1253,10 @@ export class SettingsUI {
   private buildWind(): HTMLElement[] {
     const w = this.s.wind;
     const course = () => courseById(this.s.courseId).wind;
+    const directionHint = el('p', { className: 'hint' });
+    this.refreshers.push(() => {
+      directionHint.textContent = `風が吹いてくる方角です。コースの既定は「${compassName(course().from)}から」。スタート台の横などにある吹き流しで、その場所の風向きと強さが分かります（約 7.7 m/s でまっすぐに伸びます）。`;
+    });
     const dirs: [string, string][] = [['-1', 'コースの既定'], ...[0, 45, 90, 135, 180, 225, 270, 315].map((d) => [String(d), `${compassName(d)}から`] as [string, string])];
     return [
       el('h3', { textContent: '風' }),
@@ -1232,7 +1273,7 @@ export class SettingsUI {
         (v) => (w.direction = Number(v)),
         () => String(this.D.wind.direction),
       ),
-      el('p', { className: 'hint', textContent: `風が吹いてくる方角です。コースの既定は「${compassName(course().from)}から」。スタート台の横などにある吹き流しで、その場所の風向きと強さが分かります（約 7.7 m/s でまっすぐに伸びます）。` }),
+      directionHint,
       this.slider('突風', 0, 2, 0.05, () => w.gust, (v) => (w.gust = v), (v) => (v === 0 ? 'なし' : `×${v.toFixed(2)}`), () => this.D.wind.gust),
       el('p', { className: 'hint', textContent: '平均風速に対する風の揺らぎの大きさです。建物の風下では特に強くなります。' }),
     ];
@@ -1306,27 +1347,32 @@ export class SettingsUI {
     ]);
   }
 
-  /** Call every frame. */
-  update(): void {
-    if (!this.open) return;
-    const padId = this.input.getGamepad()?.id ?? '';
+  private cancelCalibration(): void {
+    if (!this.calibration) return;
+    this.calibration = null;
+    this.calBtn.textContent = 'キャリブレーション開始';
+    this.statusEl.textContent = 'キャリブレーションを中止しました。';
+  }
+
+  private checkDevice(): void {
+    const pad = this.input.getGamepad();
+    const padId = pad ? `${pad.index}/${pad.id}` : '';
     if (padId !== this.lastPadId) {
       this.lastPadId = padId;
+      this.cancelCalibration();
+      this.detect = null;
+      this.input.suppressButtons = false;
       this.refreshPads();
       this.refreshAll();
     }
+  }
+
+  /** Call every frame. */
+  update(): void {
+    if (!this.open) return;
+    this.checkDevice();
     this.updateDetect();
-    const prof = this.input.activeProfile();
-    if (this.calibrating && prof) {
-      const axes = this.input.rawAxes();
-      axes.forEach((v, i) => {
-        const mn = prof.calibMin, mx = prof.calibMax;
-        while (mn.length <= i) mn.push(Infinity);
-        while (mx.length <= i) mx.push(-Infinity);
-        mn[i] = Math.min(mn[i], v);
-        mx[i] = Math.max(mx[i], v);
-      });
-    }
+    if (this.calibration && !this.calibration.sample(this.input.getGamepad(), this.input.activeProfile())) this.cancelCalibration();
     for (const f of this.live) f();
   }
 }

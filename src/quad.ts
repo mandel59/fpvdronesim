@@ -12,6 +12,7 @@ import type { Rng } from './rng';
 export const G = 9.81;
 /** Fraction of the thrust curve that is linear in motor output (rest is quadratic). */
 const THRUST_LIN = 0.25;
+const MOTOR_IDLE = 0.05;
 /** Voltage at which the max thrust (TWR) is specified. */
 const V_NOMINAL = 15.2;
 /** Full-throttle thrust of one motor of the reference quad (650 g, TWR 7: a 5-inch) on a nominal pack
@@ -207,6 +208,12 @@ export function invThrustCurve(t: number): number {
   return (-b + Math.sqrt(b * b + 4 * a * tc)) / (2 * a);
 }
 
+/** Level hover at the pad in still air, with nominal voltage as in the tutorial. */
+export function hoverThrottle(twr: number, elevation: number): number {
+  const u = invThrustCurve(1 / (twr * airDensityRatio(elevation)));
+  return (u - MOTOR_IDLE) / (1 - MOTOR_IDLE);
+}
+
 /**
  * LiPo cell open-circuit voltage against state of charge: a long plateau around 3.7-3.9 V and a
  * steep knee below ~10 %. Past 0 % (more drawn than the rated capacity) the voltage collapses.
@@ -375,7 +382,7 @@ export class Quad {
   inertia = new Vector3(0.0028, 0.005, 0.0028);
   twr = 7;
   motorTau = 0.02;
-  idle = 0.05;
+  idle = MOTOR_IDLE;
   /** Prop drag torque / thrust ratio, static (m): see TORQUE_PER_THRUST */
   yawCoef = TORQUE_PER_THRUST;
   /** Drag torque of each prop this step (N·m; the reaction on the frame takes the spin direction's sign) */

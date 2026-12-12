@@ -1,4 +1,4 @@
-import { Vector3 } from 'three';
+import { Vector3, type PerspectiveCamera } from 'three';
 
 export interface Gate {
   center: Vector3;
@@ -29,8 +29,9 @@ export class RaceTracker {
 
   constructor(public gates: Gate[]) {}
 
-  reset(): void {
-    this.next = 0;
+  /** Keep an optional practice target after handover. Timing always starts at gate 1. */
+  reset(practiceTarget = 0): void {
+    this.next = practiceTarget;
     this.started = false;
     this.lapStart = 0;
     this.laps = [];
@@ -44,7 +45,9 @@ export class RaceTracker {
     return this.started ? t - this.lapStart : 0;
   }
 
-  update(prev: Vector3, cur: Vector3, t: number): RaceEvent | null {
+  update(prev: Vector3, cur: Vector3, t: number, eligible = true): RaceEvent | null {
+    // During practice the pilot can also return straight to the start.
+    if (!this.started && this.next !== 0 && crosses(this.gates[0], prev, cur)) this.next = 0;
     const g = this.gates[this.next];
     if (!g || !crosses(g, prev, cur)) return null;
     const idx = this.next;
@@ -58,7 +61,7 @@ export class RaceTracker {
     const time = t - this.lapStart;
     this.laps.push(time);
     this.lapStart = t;
-    const isBest = time < this.best;
+    const isBest = eligible && time < this.best;
     if (isBest) this.best = time;
     return { kind: 'lap', time, best: isBest };
   }
@@ -71,6 +74,16 @@ function toLocal(g: Gate, p: Vector3, out: Vector3): Vector3 {
 
 const _a = new Vector3();
 const _b = new Vector3();
+
+/** Screen-space angle in radians, clockwise from the right. Projecting a point
+ * behind the camera would reverse the turn direction, so use camera space. */
+export function gateDirection(gate: Gate, camera: PerspectiveCamera): number | null {
+  const { x, y, z } = _a.copy(gate.center).applyMatrix4(camera.matrixWorldInverse);
+  const p = camera.projectionMatrix.elements;
+  if (z < 0 && Math.abs(x * p[0]) <= -z && Math.abs(y * p[5]) <= -z) return null;
+  if (z >= 0 && Math.hypot(x, y) < 1e-6) return 0;
+  return Math.atan2(-y, x);
+}
 
 export function crosses(g: Gate, prev: Vector3, cur: Vector3): boolean {
   const a = toLocal(g, prev, _a);

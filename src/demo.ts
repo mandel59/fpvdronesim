@@ -71,7 +71,7 @@ export class DemoMode {
     this.active = false;
     // demo laps never count toward the pilot's best
     this.h.race.best = this.savedBest;
-    this.h.race.reset();
+    this.h.race.reset(takeover ? this.h.race.next : 0);
     if (takeover) {
       this.h.input.setKeyboardThrottle(this.h.throttleToStick(this.throttle));
       this.h.flash('YOU HAVE CONTROL');

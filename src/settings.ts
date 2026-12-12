@@ -1,4 +1,5 @@
 import { COURSES, DEFAULT_COURSE_ID } from './courses';
+import { storage } from './storage';
 import { DEFAULT_GATE_SIZE, GATE_SIZES } from './track';
 import type { RateAxis } from './rates';
 import type { StabMode } from './stabilizer';
@@ -115,6 +116,7 @@ export interface Settings {
     /** acro trainer angle limit (deg), Betaflight acro_trainer_angle_limit */
     trainerLimit: number;
     showSticks: boolean;
+    gateGuide: boolean;
     /** gate opening (square, m): one of GATE_SIZES */
     gateSize: number;
   };
@@ -130,6 +132,7 @@ export interface Settings {
   graphics: {
     shadows: boolean;
     pixelRatio: number;
+    adaptive: boolean;
   };
   /** on-screen display elements (Betaflight OSD-like) */
   osd: {
@@ -301,6 +304,7 @@ export function defaultSettings(): Settings {
       maxAngle: 55,
       trainerLimit: 20,
       showSticks: false,
+      gateGuide: false,
       gateSize: DEFAULT_GATE_SIZE,
     },
     wind: {
@@ -310,6 +314,7 @@ export function defaultSettings(): Settings {
     },
     graphics: {
       shadows: true,
+      adaptive: true,
       pixelRatio: Math.min(2, globalThis.devicePixelRatio ?? 1),
     },
     // off by default, like Betaflight's OSD elements
@@ -411,7 +416,7 @@ export function migrateThrottleLimit(s: Settings): void {
 export function loadSettings(): Settings {
   const s = defaultSettings();
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = storage.getItem(KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       mergeInto(s as unknown as Record<string, unknown>, parsed);
@@ -435,9 +440,5 @@ export function loadSettings(): Settings {
 }
 
 export function saveSettings(s: Settings): void {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(s));
-  } catch {
-    // storage unavailable
-  }
+  storage.setItem(KEY, JSON.stringify(s));
 }
