@@ -1,3 +1,4 @@
+import { tr } from './i18n';
 import type { PauseDisplay } from './pause';
 
 export interface HudInfo {
@@ -112,7 +113,7 @@ export class Hud {
     g.textBaseline = 'middle';
     g.font = 'bold 26px system-ui';
     g.fillStyle = '#f2f7fd';
-    g.fillText(picking ? 'コース選択' : `一時停止　·　${mode}`, center, top + 31);
+    g.fillText(picking ? tr('chooseCourse') : `${tr('pause')} · ${mode}`, center, top + 31);
     const w = (width - 36) / (picking ? 1 : labels.length);
     labels.forEach((label, i) => {
       const x = left + 18 + (picking ? 0 : i * w);
@@ -150,8 +151,8 @@ export class Hud {
     const size = 64 * k;
     const gap = 64 * k;
     const boxes: [number, number, number, string, string][] = [
-      [cx - gap / 2 - size, s.yaw, s.throttle * 2 - 1, 'スロットル', 'ヨー'],
-      [cx + gap / 2, s.roll, s.pitch, 'ピッチ', 'ロール'],
+      [cx - gap / 2 - size, s.yaw, s.throttle * 2 - 1, tr('throttle'), tr('yaw')],
+      [cx + gap / 2, s.roll, s.pitch, tr('pitch'), tr('roll')],
     ];
     for (const [x, sx, sy, vLabel, hLabel] of boxes) {
       const y = cy - size / 2;
@@ -174,7 +175,7 @@ export class Hud {
       g.beginPath();
       g.arc(x + size / 2 + sx * r, y + size / 2 - sy * r, 6 * k, 0, Math.PI * 2);
       g.fill();
-      this.text(`${vLabel}・${hLabel}`, x + size / 2, y + size + 12 * k, 'center', 11, '#ddd');
+      this.text(`${vLabel} / ${hLabel}`, x + size / 2, y + size + 12 * k, 'center', 11, '#ddd');
     }
   }
 
@@ -274,7 +275,7 @@ export class Hud {
       const sub = `LAST ${h.lastLap !== undefined ? fmtTime(h.lastLap) : '--:--.--'}   BEST ${fmtTime(h.bestLap)}`;
       this.text(sub, W / 2, pad + line, 'center', 16, '#ddd');
     } else {
-      this.text(h.nextGate ? '練習中 ・ ゲート1から計測' : 'ゲート1を通過でスタート', W / 2, pad, 'center', 20, '#ddd');
+      this.text(h.nextGate ? tr('practiceGate') : tr('startGate'), W / 2, pad, 'center', 20, '#ddd');
       if (isFinite(h.bestLap)) this.text(`BEST ${fmtTime(h.bestLap)}`, W / 2, pad + line, 'center', 16, '#ddd');
     }
     this.text(`GATE ${h.nextGate + 1}/${h.gateCount}`, W / 2, pad + line * 2, 'center', 16, '#6f6');
@@ -380,15 +381,15 @@ export class Hud {
       this.text('CRASHED', W / 2, H / 2 - 60 * k, 'center', 40, '#f55');
       this.text(h.crashHint, W / 2, H / 2 - 20 * k, 'center', 18);
     } else if (h.needThrottleDown) {
-      this.text('スロットルを下げるとアーム', W / 2, H / 2 - 50 * k, 'center', 22, blink ? '#fc6' : '#fff');
+      this.text(tr('lowerThrottle'), W / 2, H / 2 - 50 * k, 'center', 22, blink ? '#fc6' : '#fff');
     }
     // high enough that the labels stay clear of the hint bar at the bottom of the page
     if (h.sticks) this.drawSticks(h.sticks, W / 2, H - pad - 100 * k);
     // persistent notice (e.g. the demo): under the lap timer at the top, clear of the stick overlay
     if (h.banner) this.text(h.banner, W / 2, pad + line * 3.2, 'center', 15, blink ? '#9ef' : '#fff');
     // top centre under the race info (and under the demo notice when shown), clear of the stick overlay
-    if (h.soundHint) this.text('クリックまたはキー入力でサウンド開始', W / 2, pad + line * (h.banner ? 4.2 : 3.2), 'center', 14, '#ccc');
-    if (h.paused) this.text('PAUSED', W / 2, H / 2 + 60 * k, 'center', 32, '#9ef');
+    if (h.soundHint) this.text(tr('soundHint'), W / 2, pad + line * (h.banner ? 4.2 : 3.2), 'center', 14, '#ccc');
+    if (h.paused) this.text(tr('pause'), W / 2, H / 2 + 60 * k, 'center', 32, '#9ef');
     if (h.flash && h.flashAge < 2.5) {
       const a = Math.max(0, 1 - h.flashAge / 2.5);
       g.globalAlpha = a;

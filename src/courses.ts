@@ -20,6 +20,7 @@ export interface GateSpec {
 /** Scenery sets the world builder knows how to make (see scenery.ts / world.ts). */
 export type SceneryId = 'meadow' | 'factory' | 'canyon' | 'city' | 'stream';
 
+import type { LabelKey } from './i18n';
 import type { WindSpec } from './wind';
 
 /** What covers the ground: grass catches arms and props, pavement does not. */
@@ -28,8 +29,8 @@ export type Surface = 'grass' | 'paved' | 'sand';
 export interface Course {
   /** stable id, used for settings and best-lap records */
   id: string;
-  name: string;
-  description: string;
+  nameKey: LabelKey;
+  descriptionKey: LabelKey;
   /** site elevation above sea level (m): sets the air density */
   elevation: number;
   scenery: SceneryId;
@@ -65,8 +66,8 @@ export const MOUNTAIN_ROAD = [
 export const COURSES: Course[] = [
   {
     id: 'meadow',
-    name: '草原サーキット',
-    description: '風車のある牧草地を巡る 11 ゲート。納屋を抜けて上昇し、木橋の下へ切り返します。最後は干し草の並ぶ丘のふもとを低空で戻ります。',
+    nameKey: 'meadowName',
+    descriptionKey: 'meadowInfo',
     layout: 2,
     elevation: 0,
     scenery: 'meadow',
@@ -93,9 +94,8 @@ export const COURSES: Course[] = [
   },
   {
     id: 'factory',
-    name: '臨海工場',
-    description:
-      '組立棟から高架の渡り廊下を通り、倉庫の棚の間へ急降下する 14 ゲート。屋外では配管とサイロを抜け、鉄骨の中段から海に向かって旋回し、港のクレーンとコンベアをくぐります。',
+    nameKey: 'factoryName',
+    descriptionKey: 'factoryInfo',
     layout: 2,
     elevation: 5,
     scenery: 'factory',
@@ -125,9 +125,8 @@ export const COURSES: Course[] = [
   },
   {
     id: 'canyon',
-    name: '赤岩の荒野',
-    description:
-      '標高 1,300 m の荒野で、赤い砂岩の山を一周する 13 ゲート。砂地にそびえる岩柱の間を縫い、天然アーチをくぐって尾根を越えます。北の岩棚から S 字に曲がる細い谷を下り、岩の隙間から平地へ飛び出します。空気密度は海面の約 88% で、推力が落ちます。',
+    nameKey: 'canyonName',
+    descriptionKey: 'canyonInfo',
     elevation: 1300,
     scenery: 'canyon',
     surface: 'sand',
@@ -158,9 +157,9 @@ export const COURSES: Course[] = [
   },
   {
     id: 'city',
-    name: '夜の都市',
+    nameKey: 'cityName',
     layout: 2,
-    description: '夜の市街地を巡る 14 ゲート。西の大通りで歩行者デッキをくぐり、立体駐車場の屋上へ。東のデッキを飛び越え、広場沿いの枝道を抜けて交差点を回ります。',
+    descriptionKey: 'cityInfo',
     elevation: 18,
     scenery: 'city',
     surface: 'paved',
@@ -186,8 +185,8 @@ export const COURSES: Course[] = [
   },
   {
     id: 'stream',
-    name: '日本の谷川',
-    description: '秋の渓流と山道を巡る 15 ゲート。朱塗りの橋をくぐって上流の岩場で折り返し、川面から 18 m の峠へ。橋のたもとまで下ってもう一度登り、杉林と紅葉の間を抜けて河原へ戻ります。',
+    nameKey: 'streamName',
+    descriptionKey: 'streamInfo',
     elevation: 620,
     scenery: 'stream',
     surface: 'sand',

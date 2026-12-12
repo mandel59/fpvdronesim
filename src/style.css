@@ -38,6 +38,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
   padding-block: var(--space);
 }
 .graphics-error h1 { font-size: 20px; margin: 0; }
+.language-select { min-width: min(14rem, 100%); }
+#welcome .language-select { margin-top: 16px; }
+#menu .language-page .hint { margin: 10px 0; }
 #vignette, #hud { position: fixed; inset: 0; pointer-events: none; }
 #vignette { background: radial-gradient(ellipse at center, transparent 60%, #0007); }
 #hud { width: 100%; height: 100%; }
@@ -116,7 +119,7 @@ button kbd { margin-right: 7px; }
   font-size: 12px;
   color: var(--secondary);
 }
-#hint { pointer-events: none; }
+#hint { pointer-events: none; max-width: 98vw; flex-wrap: wrap; row-gap: 4px; }
 #hint span { display: flex; align-items: center; gap: 5px; }
 #hint kbd { color: var(--accent); }
 body:has(#xr-status) :is(#hud, #hint, #vignette, #app) { visibility: hidden; }
@@ -196,7 +199,7 @@ body:has(#menu:not(.hidden), #welcome:not(.hidden)) :is(#hud, #tutorial, #hint) 
   width: min(966px, 96vw);
   height: min(812px, 94dvh);
   display: grid;
-  grid-template-columns: 176px minmax(0, 1fr);
+  grid-template-columns: 186px minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   overflow: hidden;
 }
@@ -216,7 +219,8 @@ body:has(#menu:not(.hidden), #welcome:not(.hidden)) :is(#hud, #tutorial, #hint) 
   gap: 10px;
   min-height: 39px;
   padding: 8px 10px;
-  white-space: nowrap;
+  text-align: left;
+  overflow-wrap: anywhere;
   border-color: transparent;
   color: var(--secondary);
   background: transparent;

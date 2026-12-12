@@ -1,3 +1,4 @@
+import { tr } from './i18n';
 import { defaultSettings, type Settings } from './settings';
 
 /**
@@ -24,14 +25,14 @@ const STANDARD: PresetValues = { mass: 0.65, twr: 7, motorTau: 0.02, dragScale: 
 export const PRESETS: FlightPreset[] = [
   {
     id: 'beginner',
-    name: '初心者向け',
-    description: '穏やかな機体：推力重量比 4（ホバリングがスロットル約 40% で、高度を合わせやすい）、地面が見えやすいカメラ角度 12°。初期設定と同じです。',
+    get name() { return tr('beginner'); },
+    get description() { return tr('beginnerInfo'); },
     values: valuesOf(defaultSettings()), // the default airframe
   },
   {
     id: 'standard',
-    name: '標準（5 インチ機）',
-    description: 'レース・フリースタイル用の 5 インチ機：推力重量比 7、カメラ角度 25°。',
+    get name() { return tr('standard'); },
+    get description() { return tr('standardInfo'); },
     values: STANDARD,
   },
 ];

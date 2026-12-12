@@ -1,8 +1,12 @@
+import { tr } from './i18n';
 import * as THREE from 'three';
 import { GOGGLE_ASPECTS, type Settings } from './settings';
 
 export type HeadsetMode = 'goggles' | 'stereo';
-export const HEADSET_NAMES = { goggles: 'FPV ゴーグル', stereo: '立体視 VR' };
+export const HEADSET_NAMES = {
+  get goggles() { return tr('goggles'); },
+  get stereo() { return tr('stereo'); },
+};
 
 /** Keep the FPV lens, the centre of the viewer and the eyes separate. */
 export class HeadRig {

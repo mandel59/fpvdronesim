@@ -1,3 +1,4 @@
+import { tr } from './i18n';
 import type { Vector3 } from 'three';
 import { Autopilot } from './autopilot';
 import type { InputManager } from './input';
@@ -74,7 +75,7 @@ export class DemoMode {
     this.h.race.reset(takeover ? this.h.race.next : 0);
     if (takeover) {
       this.h.input.setKeyboardThrottle(this.h.throttleToStick(this.throttle));
-      this.h.flash('YOU HAVE CONTROL');
+      this.h.flash(tr('handover'));
     } else {
       this.h.resetDrone();
     }

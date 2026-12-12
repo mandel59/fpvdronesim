@@ -17,6 +17,7 @@
  * The grid is solved for a 1 m/s wind at 10 m height from one direction; the flow scales linearly
  * with the speed, so only a change of direction needs a new solve.
  */
+import { tr } from './i18n';
 import { Vector3 } from 'three';
 import type { Course } from './courses';
 import type { Rng } from './rng';
@@ -45,10 +46,10 @@ export function profile(y: number, shear: number): number {
   return Math.pow(Math.max(y, 0.5) / 10, shear);
 }
 
-const COMPASS = ['北', '北東', '東', '南東', '南', '南西', '西', '北西'];
-/** Japanese compass name of a direction (nearest of 8). */
+const COMPASS = ['north', 'northEast', 'east', 'southEast', 'south', 'southWest', 'west', 'northWest'] as const;
+/** Localized compass name of a direction (nearest of 8). */
 export function compassName(deg: number): string {
-  return COMPASS[Math.round((((deg % 360) + 360) % 360) / 45) % 8];
+  return tr(COMPASS[Math.round((((deg % 360) + 360) % 360) / 45) % 8]);
 }
 
 // ---------------------------------------------------------------- grid

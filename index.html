@@ -10,23 +10,23 @@
     <div id="app"></div>
     <div id="vignette"></div>
     <canvas id="hud"></canvas>
-    <nav id="pause-bar" aria-label="一時停止" hidden>
-      <strong>一時停止</strong>
+    <nav id="pause-bar" hidden>
+      <strong></strong>
       <div id="pause-actions">
-        <button type="button">飛行を再開</button>
-        <button type="button">コース選択</button>
+        <button type="button"></button>
+        <button type="button"></button>
       </div>
-      <span><kbd id="pause-direction"></kbd> 移動　<kbd class="pause-select"></kbd> 決定</span>
+      <span><kbd id="pause-direction"></kbd> <span class="move-label"></span>　<kbd class="pause-select"></kbd> <span class="select-label"></span></span>
     </nav>
     <dialog id="course-picker" class="panel" aria-labelledby="pause-title">
-      <h2 id="pause-title" class="panel-title">コース選択</h2>
+      <h2 id="pause-title" class="panel-title"></h2>
       <div class="pause-body">
         <div id="pause-choices"></div>
       </div>
       <footer class="footer">
-        <span><kbd id="pause-move"></kbd> 移動</span>
-        <span><kbd class="pause-select"></kbd> 決定</span>
-        <button type="button" id="pause-back"><kbd></kbd> 戻る</button>
+        <span><kbd id="pause-move"></kbd> <span class="move-label"></span></span>
+        <span><kbd class="pause-select"></kbd> <span class="select-label"></span></span>
+        <button type="button" id="pause-back"><kbd></kbd> <span class="back-label"></span></button>
       </footer>
     </dialog>
     <script type="module" src="/src/main.ts"></script>

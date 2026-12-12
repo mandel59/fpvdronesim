@@ -1,3 +1,4 @@
+import { tr } from './i18n';
 import { keycap } from './uiElements';
 
 type Direction = 'up' | 'down' | 'left' | 'right';
@@ -71,11 +72,11 @@ export class SettingsNavigation {
     this.confirm.className = 'panel reset-confirm';
     this.confirm.setAttribute('aria-labelledby', 'confirm-title');
     this.confirm.innerHTML = `
-      <h2 id="confirm-title" class="panel-title">すべての設定を初期値に戻しますか？</h2>
-      <div class="footer"><button>キャンセル</button><button>初期化する</button></div>`;
+      <h2 id="confirm-title" class="panel-title">${tr('confirmReset')}</h2>
+      <div class="footer"><button>${tr('cancel')}</button><button>${tr('acceptReset')}</button></div>`;
     this.confirm.querySelector('button')!.onclick = () => this.confirm.close();
     root.append(this.confirm);
-    root.addEventListener('pointerdown', () => root.classList.remove('navigating'));
+    root.onpointerdown = () => root.classList.remove('navigating');
   }
 
   get open(): boolean { return !this.root.classList.contains('hidden'); }
@@ -117,8 +118,8 @@ export class SettingsNavigation {
     this.usingPad = gamepad;
     this.closeKey.textContent = gamepad ? 'Back' : 'Esc';
     const items = gamepad
-      ? [['LB RB', 'タブ'], ['↑ ↓', '移動'], ['← →', '変更'], ['A', '決定'], ['B', '戻る']]
-      : [['↑ ↓', 'タブ'], ['Tab', '移動'], ['← →', '変更'], ['Enter', '決定']];
+      ? [['LB RB', tr('tabs')], ['↑ ↓', tr('move')], ['← →', tr('change')], ['A', tr('select')], ['B', tr('back')]]
+      : [['↑ ↓', tr('tabs')], ['Tab', tr('move')], ['← →', tr('change')], ['Enter', tr('select')]];
     this.help.replaceChildren(...items.map(([key, label]) => {
       const item = document.createElement('span');
       item.append(keycap(key), label);

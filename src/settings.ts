@@ -1,3 +1,4 @@
+import { isLanguage, tr, type Language } from './i18n';
 import { COURSES, DEFAULT_COURSE_ID } from './courses';
 import { storage } from './storage';
 import { DEFAULT_GATE_SIZE, GATE_SIZES } from './track';
@@ -60,10 +61,10 @@ export const STD_BUTTON_NAMES: Record<number, string> = {
   9: 'Start',
   10: 'L3',
   11: 'R3',
-  12: '十字↑',
-  13: '十字↓',
-  14: '十字←',
-  15: '十字→',
+  get 12() { return tr('dpadShort') + '↑'; },
+  get 13() { return tr('dpadShort') + '↓'; },
+  get 14() { return tr('dpadShort') + '←'; },
+  get 15() { return tr('dpadShort') + '→'; },
   16: 'Home',
 };
 
@@ -88,6 +89,7 @@ export interface InputProfile {
 }
 
 export interface Settings {
+  language: Language;
   /** selected course (see courses.ts); its elevation sets the air density */
   courseId: string;
   input: {
@@ -221,7 +223,7 @@ function untouched(btns: Record<string, unknown>, layout: Record<ButtonAction, n
 
 export const INPUT_PRESETS: Record<string, InputPreset> = {
   gamepad: {
-    label: 'ゲームパッド (Mode 2)',
+    get label() { return tr('padMode2'); },
     profile: () => ({
       map: {
         throttle: { axis: 1, invert: true },
@@ -240,7 +242,7 @@ export const INPUT_PRESETS: Record<string, InputPreset> = {
     }),
   },
   gamepadTrigger: {
-    label: 'ゲームパッド (RT スロットル)',
+    get label() { return tr('padTrigger'); },
     profile: () => ({
       ...INPUT_PRESETS.gamepad.profile(),
       map: {
@@ -253,7 +255,7 @@ export const INPUT_PRESETS: Record<string, InputPreset> = {
     }),
   },
   transmitter: {
-    label: '送信機 USB ジョイスティック (AETR)',
+    get label() { return tr('usbRadio'); },
     profile: () => ({
       map: {
         roll: { axis: 0, invert: false },
@@ -280,6 +282,7 @@ export function defaultProfileFor(pad: { mapping: string }): InputProfile {
 
 export function defaultSettings(): Settings {
   return {
+    language: 'auto',
     courseId: DEFAULT_COURSE_ID,
     input: {
       source: 'auto',
@@ -430,6 +433,7 @@ export function loadSettings(): Settings {
     if (raw) {
       const parsed = JSON.parse(raw);
       mergeInto(s as unknown as Record<string, unknown>, parsed);
+      if (!isLanguage(s.language)) s.language = 'auto';
       migrateThrottle(s, parsed);
       if (!Object.hasOwn(GOGGLE_ASPECTS, s.video.goggleAspect)) s.video.goggleAspect = '4:3';
       const fov = s.video.goggleFov;

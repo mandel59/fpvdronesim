@@ -1,3 +1,4 @@
+import { tr } from './i18n';
 import { COURSES, type Course } from './courses';
 import { CoursePreview } from './coursePreview';
 import { icon } from './uiElements';
@@ -20,9 +21,9 @@ export class PauseMenu implements PauseControls {
   private courses = COURSES.map(c => {
     const button = document.createElement('button');
     button.type = 'button';
-    button.textContent = c.name;
+    button.textContent = tr(c.nameKey);
     const badge = document.createElement('small');
-    badge.textContent = '現在';
+    badge.textContent = tr('current');
     button.append(badge);
     return button;
   });
@@ -34,7 +35,6 @@ export class PauseMenu implements PauseControls {
     private bestLap: (id: string) => number,
     private changeCourse: (id: string) => void,
   ) {
-    this.dialog.querySelector('#pause-title')!.prepend(icon('course'));
     this.preview.element.setAttribute('aria-live', 'polite');
     this.dialog.querySelector('.pause-body')!.append(this.preview.element);
     this.dialog.querySelector('#pause-choices')!.append(...this.courses);
@@ -80,13 +80,26 @@ export class PauseMenu implements PauseControls {
     const back = this.dialog.querySelector('#pause-back kbd')!;
     return {
       picking, selected: this.index,
-      labels: picking ? COURSES.map(c => c.name + (c === this.current ? '  • 現在' : '')) : this.actions.map(b => b.textContent!),
-      hints: `${move!.textContent} 移動　 ${select.textContent} 決定` + (picking ? `　 ${back.textContent} 戻る` : ''),
+      labels: picking ? COURSES.map(c => tr(c.nameKey) + (c === this.current ? '  • ' + tr('current') : '')) : this.actions.map(b => b.textContent!),
+      hints: `${move!.textContent} ${tr('move')}   ${select.textContent} ${tr('select')}` + (picking ? `   ${back.textContent} ${tr('back')}` : ''),
     };
   }
 
   show(course: Course): void {
     this.current = course;
+    this.bar.ariaLabel = tr('pause');
+    this.bar.querySelector('strong')!.textContent = tr('pause');
+    this.actions[0].textContent = tr('resume');
+    this.actions[1].textContent = tr('chooseCourse');
+    this.dialog.querySelector('#pause-title')!.replaceChildren(icon('course'), tr('chooseCourse'));
+    this.courses.forEach((button, i) => {
+      const badge = button.querySelector('small')!;
+      badge.textContent = tr('current');
+      button.replaceChildren(tr(COURSES[i].nameKey), badge);
+    });
+    document.querySelectorAll('.move-label').forEach(el => el.textContent = tr('move'));
+    document.querySelectorAll('.select-label').forEach(el => el.textContent = tr('select'));
+    this.dialog.querySelector('.back-label')!.textContent = tr('back');
     this.updateHints();
     this.bar.hidden = false;
     this.highlight(0);
@@ -135,8 +148,8 @@ export class PauseMenu implements PauseControls {
   private updateHints(): void {
     const pad = this.input.source === 'gamepad' ? this.input.getGamepad() : null;
     const bindings = pad && pauseBindings(this.input.profileFor(pad));
-    const name = (i: number) => (pad?.mapping === 'standard' && STD_BUTTON_NAMES[i]) || `ボタン${i}`;
-    const direction = pad ? (pad.mapping === 'standard' ? '十字キー' : 'ピッチ') : '';
+    const name = (i: number) => (pad?.mapping === 'standard' && STD_BUTTON_NAMES[i]) || tr('button', { index: i });
+    const direction = pad ? (pad.mapping === 'standard' ? tr('dpad') : tr('pitch')) : '';
     this.bar.querySelector('#pause-direction')!.textContent = direction || '← →';
     this.dialog.querySelector('#pause-move')!.textContent = direction || '↑ ↓';
     document.querySelectorAll('.pause-select').forEach(el => {

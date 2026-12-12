@@ -1,3 +1,4 @@
+import { tr } from './i18n';
 import { lapLength, type Course } from './courses';
 import { fmtTime } from './hud';
 
@@ -19,6 +20,7 @@ function drawRoute(svg: SVGSVGElement, course: Course): void {
 export class CoursePreview {
   readonly element = document.createElement('section');
   private last?: Course;
+  private language = '';
 
   constructor() {
     this.element.className = 'course-preview';
@@ -27,9 +29,9 @@ export class CoursePreview {
       <div class="course-details">
         <h3></h3>
         <dl>
-          <div><dt>ゲート数</dt><dd></dd></div>
-          <div><dt>1 周の距離</dt><dd></dd></div>
-          <div><dt>ベストラップ</dt><dd></dd></div>
+          <div><dt></dt><dd></dd></div>
+          <div><dt></dt><dd></dd></div>
+          <div><dt></dt><dd></dd></div>
         </dl>
         <p></p>
       </div>`;
@@ -37,15 +39,20 @@ export class CoursePreview {
 
   update(course: Course, best: number): void {
     const values = this.element.querySelectorAll('dd');
-    if (this.last !== course) {
+    if (this.last !== course || this.language !== document.documentElement.lang) {
+      this.language = document.documentElement.lang;
+      const terms = this.element.querySelectorAll('dt');
+      terms[0].textContent = tr('gates');
+      terms[1].textContent = tr('lapLength');
+      terms[2].textContent = tr('bestLap');
       this.last = course;
       drawRoute(this.element.querySelector('svg')!, course);
-      this.element.querySelector('h3')!.textContent = course.name;
-      this.element.querySelector('p')!.textContent = course.description;
+      this.element.querySelector('h3')!.textContent = tr(course.nameKey);
+      this.element.querySelector('p')!.textContent = tr(course.descriptionKey);
       values[0].textContent = String(course.gates.length);
-      values[1].textContent = `約 ${Math.round(lapLength(course))} m`;
-      values[1].title = '各ゲートを直線で結んだ距離';
+      values[1].textContent = tr('approx', { length: Math.round(lapLength(course)) });
+      values[1].title = tr('distanceHint');
     }
-    values[2].textContent = isFinite(best) ? fmtTime(best) : '未記録';
+    values[2].textContent = isFinite(best) ? fmtTime(best) : tr('noRecord');
   }
 }

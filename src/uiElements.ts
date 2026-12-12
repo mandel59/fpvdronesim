@@ -1,3 +1,22 @@
+import { isLanguage, languages, tr, type Language } from './i18n';
+
+export function languageSelect(value: Language, change: (next: Language) => void): HTMLSelectElement {
+  const select = document.createElement('select');
+  select.ariaLabel = tr('language');
+  select.className = 'language-select';
+  select.append(new Option(tr('autoLanguage'), 'auto'));
+  for (const [code, name] of Object.entries(languages)) {
+    const option = new Option(name, code);
+    option.lang = code === 'zh' ? 'zh-Hans' : code;
+    select.append(option);
+  }
+  select.value = value;
+  select.addEventListener('change', () => {
+    if (isLanguage(select.value)) change(select.value);
+  });
+  return select;
+}
+
 export function keycap(key: string): HTMLElement {
   const cap = document.createElement('kbd');
   cap.textContent = key;
@@ -6,6 +25,7 @@ export function keycap(key: string): HTMLElement {
 
 /** Small outline icons for the simulator's navigation and panel headings. */
 const paths = {
+  language: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M3 12h18M5 7h14M5 17h14M12 3c-5 5-5 13 0 18 5-5 5-13 0-18Z',
   settings: 'M3 6h3m5 0h10M3 12h10m5 0h3M3 18h5m5 0h8M6 4h5v4H6zM13 10h5v4h-5zM8 16h5v4H8z',
   controls: 'M8 6h8q4 0 5 6l1 5q-1 4-4 1l-3-3H9l-3 3q-3 3-4-1l1-5q1-6 5-6ZM6 11h4m-2-2v4m7-1h.5m2-2h.5',
   throttle: 'M4 18a9 9 0 1 1 16 0H4Zm8-4 5-6M6 13h1m5-6v1m5 5h1',

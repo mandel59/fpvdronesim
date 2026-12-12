@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyLanguage, tr, type LabelKey } from './i18n';
 import './style.css';
 import './pause.css';
 import { rateSetpoint } from './controller';
@@ -37,6 +38,7 @@ let renderDirty = true;
 const VIEWS: ViewMode[] = ['fpv', 'chase', 'los'];
 
 const settings = loadSettings();
+applyLanguage(settings.language);
 
 // ---------------------------------------------------------------- renderer & scene
 // The FPV near plane is 2 cm from the lens. Keep centimetre-scale trim distinct
@@ -49,12 +51,12 @@ function createRenderer(): THREE.WebGLRenderer {
     panel.className = 'panel graphics-error';
     panel.setAttribute('role', 'alert');
     const title = document.createElement('h1');
-    title.textContent = '3D 映像を表示できません';
+    title.textContent = tr('webglTitle');
     const help = document.createElement('p');
-    help.textContent = 'WebGL 2 が必要です。ブラウザーのハードウェア アクセラレーションを有効にして再起動するか、別の対応ブラウザーをお試しください。';
+    help.textContent = tr('webglHelp');
     const retry = document.createElement('button');
     retry.className = 'primary';
-    retry.textContent = '再試行';
+    retry.textContent = tr('retry');
     retry.onclick = () => location.reload();
     panel.append(title, help, retry);
     document.getElementById('app')!.replaceChildren(panel);
@@ -208,8 +210,10 @@ renderer.domElement.addEventListener('webglcontextrestored', onResize);
 
 const ui = new SettingsUI(settings, input, applySettings);
 ui.frameInfo = () => {
-  const timing = frames.p95 ? `　直近のフレーム時間　95%点 ${(frames.p95 * 1000).toFixed(1)} ms ／ 99%点 ${(frames.p99 * 1000).toFixed(1)} ms` : '';
-  return `現在の描画倍率 ×${renderer.getPixelRatio().toFixed(2)}${timing}`;
+  const timing = frames.p95 ? tr('frameTime', {
+    p95: (frames.p95 * 1000).toFixed(1), p99: (frames.p99 * 1000).toFixed(1),
+  }) : '';
+  return tr('renderScale', { scale: renderer.getPixelRatio().toFixed(2) }) + timing;
 };
 const tutorial = new Tutorial({
   quad,
@@ -285,7 +289,7 @@ ui.bestLap = (id) => bestLaps.get(recordKey(courseById(id), settings.sim.gateSiz
 const pause = new PauseMenu(input, ui.bestLap, (id) => {
   switchCourse(id);
   saveSettings(settings);
-  showFlash(course.name);
+  showFlash(tr(course.nameKey));
 });
 input.pauseMenu = pause;
 
@@ -296,12 +300,18 @@ const xrLabel = document.createElement('strong');
 const xrProgress = document.createElement('small');
 let nextStatus = 0;
 const xrExit = document.createElement('button');
-xrExit.textContent = 'VR を終了';
+xrExit.textContent = tr('exitVR');
+ui.onLanguageChange = () => {
+  xrExit.textContent = tr('exitVR');
+  hintDevice = undefined;
+  flash = '';
+  renderDirty = true;
+};
 xrExit.onclick = exitHeadset;
 xrStatus.append(xrLabel, xrProgress, xrExit);
 
 function exitHeadset(): void {
-  void headset?.session.end().catch(() => showFlash('ヘッドセット側で VR を終了してください'));
+  void headset?.session.end().catch(() => showFlash(tr('exitOnHeadset')));
 }
 
 function switchHeadset(): void {
@@ -318,8 +328,8 @@ function pauseHeadset(): void {
 }
 
 ui.onStartHeadset = async mode => {
-  if (tutorial.active) return '設定を閉じ、T キーでチュートリアルを終了してから開始してください。';
-  if (lostDevice) return 'コントローラーの接続を確認し、飛行を再開してから開始してください。';
+  if (tutorial.active) return tr('endTutorialFirst');
+  if (lostDevice) return tr('resumeFirst');
   let session: XRSession | undefined;
   try {
     // Keep requestSession in the trusted button event, before any awaits.
@@ -336,10 +346,10 @@ ui.onStartHeadset = async mode => {
     session.requestAnimationFrame(frame);
     ui.toggle(false);
     xrLabel.textContent = HEADSET_NAMES[mode];
-    xrProgress.textContent = '最初の映像を待っています…';
+    xrProgress.textContent = tr('waitingFrame');
     nextStatus = 0;
     document.body.append(xrStatus);
-    pause.setExtraActions([['表示切替', switchHeadset], ['VR 終了', exitHeadset]]);
+    pause.setExtraActions([[tr('switchDisplay'), switchHeadset], [tr('exitVR'), exitHeadset]]);
     pauseHeadset();
     session.addEventListener('visibilitychange', () => {
       if (session?.visibilityState !== 'visible') pauseHeadset();
@@ -352,9 +362,9 @@ ui.onStartHeadset = async mode => {
     await session?.end().catch(() => {});
     console.warn('WebXR startup failed', error);
     if (error instanceof DOMException && (error.name === 'SecurityError' || error.name === 'NotAllowedError')) {
-      return 'PC で開始ボタンをクリックし、ブラウザーの VR 利用を許可してください。';
+      return tr('allowVR');
     }
-    return 'VR を開始できません。ヘッドセットの接続と OpenXR ランタイムを確認して、もう一度お試しください。';
+    return tr('vrError');
   }
 };
 
@@ -384,17 +394,17 @@ input.flightEnabled = () => !pause.open && !lostDevice && !ui.open && !tutorial.
 input.onDeviceLost = (name) => {
   if (tutorial.offering) return;
   pause.close();
-  lostDevice = name || 'コントローラー';
+  lostDevice = name || tr('controller');
 };
 input.onAction = (a) => {
   if (lostDevice && a !== 'menu' && a !== 'pause') return;
   if (headset) {
     if (a === 'menu') return exitHeadset();
     if (a === 'view') return switchHeadset();
-    if (a === 'tutorial') return showFlash('チュートリアルは VR 終了後に利用できます');
+    if (a === 'tutorial') return showFlash(tr('afterVR'));
     if (a === 'next' && headset.mode === 'stereo') {
       headset.rig.recenter();
-      return showFlash('正面を合わせました');
+      return showFlash(tr('recentered'));
     }
   }
   if (!ui.open && tutorial.handleAction(a)) return;
@@ -439,11 +449,11 @@ input.onAction = (a) => {
       break;
     case 'pause':
       if (lostDevice && settings.input.source === 'auto' && settings.input.gamepadIndex >= 0 && !input.getGamepad()) {
-        showFlash('Esc で入力機器を選択');
+        showFlash(tr('chooseInput'));
         break;
       }
       if (lostDevice && input.source === 'gamepad' && !input.neutral()) {
-        showFlash('スロットルを下げてスティックを中央に');
+        showFlash(tr('neutral'));
         break;
       }
       if (lostDevice) lostDevice = '';
@@ -481,7 +491,7 @@ function control(a: ButtonAction, key: string): string {
   const pad = input.source === 'gamepad' ? input.getGamepad() : null;
   if (!pad) return key;
   const i = input.profileFor(pad).buttons[a];
-  return i < 0 ? '（未割り当て）' : (pad.mapping === 'standard' && STD_BUTTON_NAMES[i]) || `ボタン${i}`;
+  return i < 0 ? tr('unassigned') : (pad.mapping === 'standard' && STD_BUTTON_NAMES[i]) || tr('button', { index: i });
 }
 
 /** After a crash: turtle mode ends once upright, and a quad resting upright can be re-armed. */
@@ -611,14 +621,14 @@ function updateCameras(dt: number): THREE.PerspectiveCamera {
   return extCam;
 }
 
-const HINT_ACTIONS: [ButtonAction, string, string][] = [
-  ['pause', 'P', 'ポーズ・コース選択'],
-  ['menu', 'Esc', '設定'],
-  ['reset', 'R', 'リセット'],
-  ['tutorial', 'T', 'チュートリアル'],
-  ['demo', 'G', 'デモ'],
-  ['mode', 'M', 'モード'],
-  ['view', 'C', '視点'],
+const HINT_ACTIONS: [ButtonAction, string, LabelKey][] = [
+  ['pause', 'P', 'pauseCourse'],
+  ['menu', 'Esc', 'settings'],
+  ['reset', 'R', 'reset'],
+  ['tutorial', 'T', 'tutorial'],
+  ['demo', 'G', 'demo'],
+  ['mode', 'M', 'mode'],
+  ['view', 'C', 'view'],
 ];
 const hintEl = document.createElement('div');
 hintEl.id = 'hint';
@@ -644,14 +654,14 @@ function updateHint(): void {
   hintEl.replaceChildren();
   for (const [action, key, label] of HINT_ACTIONS) {
     if (bindings && bindings[action] < 0) continue;
-    add(control(action, key), label);
+    add(control(action, key), tr(label));
   }
   if (!pad) {
-    add('W S', 'スロットル');
-    add('A D', 'ヨー');
-    add('← ↑ ↓ →', 'ピッチ・ロール');
+    add('W S', tr('throttle'));
+    add('A D', tr('yaw'));
+    add('← ↑ ↓ →', tr('pitchRoll'));
   }
-  if (!hintEl.childElementCount) add('Esc', '設定でボタンを割り当て');
+  if (!hintEl.childElementCount) add('Esc', tr('bindHint'));
   if (!hintEl.isConnected) document.body.append(hintEl);
 }
 
@@ -673,14 +683,14 @@ function demoSticks(): typeof _demoSticks {
 
 function demoBanner(): string {
   const pad = input.source === 'gamepad' ? input.getGamepad() : null;
-  const head = '自動操縦デモ';
-  if (!pad) return `${head} — 矢印 / W・S / A・D キーで操縦を引き継ぎ ・ G で終了 ・ C で視点切替`;
+  const head = tr('demoHead');
+  if (!pad) return `${head} — ${tr('keyboardHandover')}`;
   const p = input.profileFor(pad);
-  const name = (i: number) => (i < 0 ? '' : (pad.mapping === 'standard' && STD_BUTTON_NAMES[i]) || `ボタン${i}`);
-  const parts = [`${head} — スティックを動かすと操縦を引き継ぎ`];
-  if (p.buttons.demo >= 0) parts.push(`${name(p.buttons.demo)} で終了`);
-  if (p.buttons.view >= 0) parts.push(`${name(p.buttons.view)} で視点切替`);
-  return parts.join(' ・ ');
+  const name = (i: number) => (i < 0 ? '' : (pad.mapping === 'standard' && STD_BUTTON_NAMES[i]) || tr('button', { index: i }));
+  const parts = [`${head} — ${tr('padHandover')}`];
+  if (p.buttons.demo >= 0) parts.push(tr('endDemo', { key: name(p.buttons.demo) }));
+  if (p.buttons.view >= 0) parts.push(tr('demoView', { key: name(p.buttons.view) }));
+  return parts.join(' · ');
 }
 
 /**
@@ -742,7 +752,7 @@ function frame(now: number, xrFrame?: XRFrame): void {
     headset.session.requestAnimationFrame(frame);
     pose = xrFrame.getViewerPose(headset.space) ?? null;
     if (!pose?.views.length) {
-      xrProgress.textContent = 'ヘッドセットの位置を待っています…';
+      xrProgress.textContent = tr('waitingPose');
       pauseHeadset();
       return;
     }
@@ -817,7 +827,7 @@ function frame(now: number, xrFrame?: XRFrame): void {
     if (refresh) {
       drawHud(guide, needThrottleDown);
       if (pause.open) {
-        const shortcut = headset.mode === 'stereo' ? `　 飛行中 ${control('next', 'Enter')} 正面合わせ` : '';
+        const shortcut = headset.mode === 'stereo' ? '   ' + tr('centerView', { key: control('next', 'Enter') }) : '';
         hud.drawPause(pause.display(), HEADSET_NAMES[headset.mode], shortcut);
       }
       hudTime = now;
@@ -825,7 +835,7 @@ function frame(now: number, xrFrame?: XRFrame): void {
     headset.render(fpvCam, changed, refresh);
     if (now >= nextStatus) {
       const layer = headset.session.renderState.baseLayer;
-      xrProgress.textContent = `描画中　${layer?.framebufferWidth} × ${layer?.framebufferHeight}　${pause.open ? '一時停止' : Math.round(fps) + ' fps'}`;
+      xrProgress.textContent = `${tr('rendering')}   ${layer?.framebufferWidth} × ${layer?.framebufferHeight}   ${pause.open ? tr('pause') : Math.round(fps) + ' fps'}`;
       nextStatus = now + 500;
     }
   } else if (!pause.open || changed) drawHud(cam, needThrottleDown);
@@ -844,9 +854,9 @@ function drawHud(guide: THREE.PerspectiveCamera, needThrottleDown: boolean): voi
     // re-arms by itself (updateRecovery); on its back or side it needs turtle mode or a reset.
     crashHint:
       quad.crashed && crashStill > 0.5 && quad.upInBody(_up).y < 0.85
-        ? `${control('turtle', 'F')} でタートルモード ・ ${control('reset', 'R')} でリセット`
+        ? tr('recover', { flip: control('turtle', 'F'), reset: control('reset', 'R') })
         : '',
-    turtle: turtleOn ? `スティックを起こしたい方向へ倒す ・ ${control('turtle', 'F')} で終了` : '',
+    turtle: turtleOn ? tr('flipStick', { key: control('turtle', 'F') }) : '',
     view: headset ? (headset.mode === 'stereo' ? 'VR' : 'FPV') : settings.sim.view.toUpperCase(),
     armed: quad.armed,
     crashed: quad.crashed,
@@ -881,7 +891,7 @@ function drawHud(guide: THREE.PerspectiveCamera, needThrottleDown: boolean): voi
     fps,
     soundHint: settings.audio.enabled && !audio.started,
     sticks: tutorial.active || settings.sim.showSticks ? (demo.active ? demoSticks() : input.sticks) : null,
-    banner: lostDevice ? `切断：${lostDevice.slice(0, 22)}　Esc で入力機器を確認・P で再開` : demo.active ? demoBanner() : '',
+    banner: lostDevice ? tr('lostPad', { name: lostDevice.slice(0, 22) }) : demo.active ? demoBanner() : '',
   });
 }
 
