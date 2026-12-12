@@ -342,7 +342,7 @@ table.map button { white-space: nowrap; }
   background: var(--inset);
 }
 canvas.curveedit { cursor: ns-resize; touch-action: none; }
-.curve-points:not([hidden]) {
+.curve-points {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 8px;
@@ -363,6 +363,68 @@ canvas.curveedit { cursor: ns-resize; touch-action: none; }
 .pair.three .row { flex-wrap: wrap; row-gap: 0; margin: 2px 0 8px; }
 .pair.three .row label { width: 100%; }
 .pair.three .row .val { width: 56px; }
+
+/* Throttle tuning: compare both stages without scrolling away from the result. */
+.tabbody:has(> .throttle:not(.hidden)) { padding-block: 10px; }
+.throttle .flow {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding: 7px 0;
+}
+.flow > span {
+  flex: 1;
+  position: relative;
+  text-align: center;
+}
+.flow > span:not(:first-child)::before {
+  content: '→';
+  position: absolute;
+  left: 0;
+  color: var(--muted);
+  transform: translateX(-50%);
+}
+.flow strong { color: var(--accent); margin-left: 10px; }
+.throttle .pair { margin-top: 10px; gap: 10px 16px; }
+.throttle .pair > .col { flex-basis: 286px; }
+.throttle h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin: 0 0 5px;
+}
+.throttle small { font-size: 12px; font-weight: 400; color: var(--muted); }
+.throttle .channel-key { color: #ffa05a; }
+.channel-key::before {
+  content: '';
+  display: inline-block;
+  width: 18px;
+  margin-right: 6px;
+  vertical-align: middle;
+  border-top: 2px solid;
+}
+.throttle .ratecurve {
+  margin: 0;
+  width: 100%;
+  height: clamp(120px, 44dvh - 198px, 174px);
+}
+.hover-panel { display: flex; flex-direction: column; }
+.hover-settings {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.throttle .row { margin: 4px 0 0; }
+.throttle .pair .row label { width: 108px; }
+.throttle .row select { flex: 1; min-width: 0; padding-inline: 6px; }
+.throttle .row:has(input[type="checkbox"]) { flex-wrap: wrap; }
+.throttle .row button:last-child:not(.reset) { margin-left: auto; }
+.throttle .hint { margin: 4px 0 0; font-size: 12px; line-height: 1.5; }
+.hover-settings .hint { margin: 0; }
 
 /* First visit and the in-flight lesson share the same controls. */
 #welcome { z-index: 20; }
@@ -422,6 +484,7 @@ canvas.curveedit { cursor: ns-resize; touch-action: none; }
   .settings-keys { order: 1; width: 100%; font-size: 12px; gap: 4px 8px; }
   .row label { width: 132px; font-size: 13px; }
   .row:has(input[type="range"]) label { width: 100%; }
+  .throttle .flow strong { display: block; margin: 0; }
   .tabs .icon { display: none; }
   table.help td:first-child { width: 92px; }
   table.map td, table.map th { padding: 5px 2px; }
@@ -429,4 +492,8 @@ canvas.curveedit { cursor: ns-resize; touch-action: none; }
   .meter { min-width: 48px; }
   .footer { flex-wrap: wrap; }
   #tutorial { left: 4vw; }
+}
+@media (max-width: 360px) {
+  .throttle .pair .row:has(select) { flex-wrap: wrap; }
+  .throttle .pair .row:has(select) label { width: 100%; }
 }
