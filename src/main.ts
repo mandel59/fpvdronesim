@@ -29,14 +29,18 @@ const VIEWS: ViewMode[] = ['fpv', 'chase', 'los'];
 const settings = loadSettings();
 
 // ---------------------------------------------------------------- renderer & scene
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+// The FPV near plane is 2 cm from the lens. Keep centimetre-scale trim distinct
+// across the site without clipping the ground or gate when flying close to it.
+const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true, powerPreference: 'high-performance' });
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = .94;
 document.getElementById('app')!.append(renderer.domElement);
 const scene = new THREE.Scene();
 // the course decides the world, gates, start, pilot spot and elevation (air density)
 let course = courseById(settings.courseId);
-let world = buildWorld(scene, renderer, course, settings.sim.gateSize);
+let world = buildWorld(scene, course, settings.sim.gateSize);
 const bestLaps = new BestLaps(localStorage);
 
 const quad = new Quad();
@@ -202,7 +206,7 @@ function rebuildWorld(next: Course): void {
   disposeWorld(scene, world);
   course = next;
   settings.courseId = course.id;
-  world = buildWorld(scene, renderer, course, settings.sim.gateSize);
+  world = buildWorld(scene, course, settings.sim.gateSize);
   race.gates = world.gates;
   race.best = bestLaps.get(recordKey(course, world.gateSize));
   resetDrone();

@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { Mesh, Raycaster, Triangle, Vector3 } from 'three';
+import { Group, Mesh, Raycaster, Triangle, Vector3 } from 'three';
 import { canyonGeometry } from '../src/rocks';
 import { CollisionWorld } from '../src/collision';
-import { COURSES } from '../src/courses';
+import { COURSES, courseById } from '../src/courses';
+import { addHallWall } from '../src/factory';
+import { Batch } from '../src/geometry';
+import { FACTORY, sceneryItems } from '../src/scenery';
 import { EARTH_RADIUS, horizonDip, noiseField, QUAY_Z, Terrain } from '../src/terrain';
 
 describe('world horizon', () => {
@@ -21,6 +24,33 @@ describe('world horizon', () => {
     const noise = noiseField(85);
     for (const size of [4, 8, 32, 128]) {
       expect(noise(-.21, 3.5, size)).toBeCloseTo(noise(size - .21, size + 3.5, size), 9);
+    }
+  });
+});
+
+describe('factory door markings', () => {
+  it('has a single painted face at each jamb and keeps the doorway clear', () => {
+    const walls = new Batch();
+    for (const it of sceneryItems(courseById('factory'))) {
+      if (it.kind === 'box' && it.mat === 'hall') addHallWall(walls, it);
+    }
+    const mesh = walls.build(new Group());
+    for (const { door, z1 } of [FACTORY.A, FACTORY.B]) {
+      for (const side of [-1, 1]) {
+        const edge = door.c + side * door.w / 2;
+        for (const y of [.12, .53, 3.1, 3.56, 7.53, 7.9]) {
+          const inside = new Raycaster(new Vector3(edge - side, y, z1 + .07), new Vector3(side, 0, 0), 0, 1.05);
+          const hits = inside.intersectObject(mesh);
+          expect(hits).toHaveLength(1);
+          expect(hits[0].distance).toBeCloseTo(1, 5);
+          const red = mesh.geometry.attributes.color.getX(hits[0].face!.a);
+          expect(red > .5).toBe(Math.abs(y % 1 - .5) < .225);
+          for (const face of [-1, 1]) {
+            const front = new Raycaster(new Vector3(edge + side * .13, y, z1 + face), new Vector3(0, 0, -face), 0, .6);
+            expect(front.intersectObject(mesh)).toHaveLength(1);
+          }
+        }
+      }
     }
   });
 });

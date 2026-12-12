@@ -152,6 +152,7 @@ export function addLandscape(
   const weather = weatherTile();
   const uniforms = {
     weather: { value: weather },
+    padCenter: { value: new THREE.Vector2(course.start.x, course.start.z) },
     solar: { value: solar },
     height: { value: 0 },
     dip: { value: 0 },
@@ -216,7 +217,7 @@ export function addLandscape(
       site = position;
     `,
     );
-    shader.fragmentShader = atmosphere + '\nvarying vec3 site; uniform float time;\n' + shader.fragmentShader
+    shader.fragmentShader = atmosphere + '\nvarying vec3 site; uniform float time; uniform vec2 padCenter;\n' + shader.fragmentShader
       .replace(
         '#include <color_fragment>',
         /* glsl */ `
@@ -232,12 +233,17 @@ export function addLandscape(
         #ifdef SAND
           float beds = sin(.86 * site.y + 5. * broad.r + .016 * p.x);
           diffuseColor.rgb *= mix(vec3(1.), vec3(.78,.53,.38) + .09*beds, smoothstep(1.,23.,site.y));
-          detail += .06 * sin(p.y * 14. + 8. * grain.r + 14. * broad.r) * (1.-smoothstep(5.,35.,length(vViewPosition)));
+          float ripplePhase = p.y * 14. + 8. * grain.r + 14. * broad.r;
+          float resolved = 1. - smoothstep(1., 3.14, fwidth(ripplePhase));
+          detail += .06 * sin(ripplePhase) * resolved * (1.-smoothstep(5.,35.,length(vViewPosition)));
         #endif
         #ifdef HARBOR
           vec2 joint = abs(fract(p / 5. + .5) - .5);
-          float seam = min(joint.x, joint.y);
-          detail *= .61 + .39 * smoothstep(0.,.006,seam);
+          // Filter the 3 cm joints over the ground footprint of a pixel.
+          vec2 pixel = max(fwidth(p) / 5., vec2(.0001));
+          vec2 seam = clamp(.5 + (.003 - joint) / pixel, 0., 1.);
+          seam = min(seam, .006 / pixel);
+          detail *= 1. - .39 * max(seam.x, seam.y);
           float coast = p.y - shoreline(p.x);
           if (coast > 0.) {
             vec2 waves = p * vec2(.009,.076) + .45 * broad.rg + .16 * sin(.025*p.yx);
@@ -250,6 +256,13 @@ export function addLandscape(
           }
         #endif
         diffuseColor.rgb *= detail;
+        // The pad and its ring are paint on the terrain. Integrate both edges
+        // over a pixel so the narrow stripe also survives oblique FPV views.
+        float radius = length(p - padCenter);
+        float footprint = clamp(fwidth(radius), .0001, 1.5);
+        vec3 disks = clamp(.5 + (vec3(1.5, 1.05, .9) - radius) / footprint, 0., 1.);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.019, .036, .058), disks.x);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1., .61, .004), disks.y - disks.z);
       `,
       ).replace(
         '#include <fog_fragment>',

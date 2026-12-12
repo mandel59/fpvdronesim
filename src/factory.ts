@@ -28,24 +28,63 @@ const paint: Partial<Record<SceneryMaterial, number>> = {
 };
 
 /** Raised seams, enamel skirting, clerestory frames and panes on both sides of the wall. */
-function cladding(b: Batch, wall: SceneryBox) {
+function cladding(b: Batch, wall: SceneryBox, startsAtDoor: boolean) {
   const { x, z, w, d, h, y0 } = wall;
   const across = w > d, span = Math.max(w, d);
   const panel = (u: number, y: number, length: number, height: number, depth: number, tint: number) =>
     b.box(x + (across ? u : 0), y, z + (across ? 0 : u), across ? length : depth, height, across ? depth : length, tint);
-  if (y0 === 0) panel(0, 1.15, span, 2.3, .47, blue);
+  // Leave room on the return walls for the projecting trim of the front and back.
+  if (y0 === 0) panel(0, 1.16, span - (across ? .08 : .5), 2.28, .47, blue);
   const bays = Math.ceil(span / 5.5), width = span / bays;
   for (let i = 0; i < bays; i++) {
     const u = (i + .5) * width - span / 2;
-    panel(u - width / 2, y0 + h / 2, .22, h, .59, dark);
+    if (i > 0 || (across && !startsAtDoor)) panel(u - width / 2, y0 + h / 2, .22, h - .08, .59, dark);
     if (h < 5 || width < 2) continue;
     const y = y0 + h - 2.75;
     panel(u, y, width - .55, 2.85, .46, dark);
     panel(u, y, width - .83, 2.48, .5, 0x70a3b8);
     panel(u, y, .1, 2.6, .53, dark);
-    panel(u, y - .3, width - .66, .12, .53, cream);
-    panel(u, y - 1.48, width - .25, .18, .8, blue);
+    // Stop the horizontal rails at the centre mullion on both faces.
+    const rail = (width - .76) / 2;
+    for (const side of [-1, 1]) panel(u + side * (rail + .1) / 2, y - .3, rail, .12, .53, cream);
+    panel(u, y - 1.48, width - (across ? .25 : .82), .18, .8, blue);
   }
+}
+
+/** The striped jamb takes the place of the last 36 cm of wall beside each door.
+ * The inner face stays exactly at the edge of the collision opening. */
+export function addHallWall(b: Batch, wall: SceneryBox) {
+  const bay = [FACTORY.A, FACTORY.B].find((hall) => wall.z === hall.z1 && wall.w > wall.d);
+  let startsAtDoor = false;
+  if (bay) {
+    const { c, w, y1 } = bay.door;
+    const width = .36, depth = 1.1;
+    if (wall.y0 > 0) {
+      // The lintel spans the opening and both jambs.
+      wall = { ...wall, w: w + 2 * width };
+    } else {
+      const side = Math.sign(wall.x - c);
+      startsAtDoor = side > 0;
+      wall = { ...wall, x: wall.x + side * width / 2, w: wall.w - width };
+      const x = c + side * (w + width) / 2;
+      let bottom = 0;
+      for (let y = .5; y < y1; y++) {
+        const edge = y - .225;
+        b.postSection(x, (bottom + edge) / 2, wall.z, width, edge - bottom, dark, 0, depth);
+        b.postSection(x, y, wall.z, width, .45, yellow, 0, depth);
+        bottom = y + .225;
+      }
+      b.box(x, (bottom + y1) / 2, wall.z, width, y1 - bottom, depth, dark);
+    }
+  }
+  const y = wall.y0 + wall.h / 2;
+  if (wall.y0 === 0 && wall.h >= Math.min(FACTORY.A.h, FACTORY.B.h)) {
+    // Full-height wall ends are already closed by the floor and roof.
+    b.postSection(wall.x, y, wall.z, wall.w, wall.h, paint.hall!, 0, wall.d);
+  } else {
+    b.box(wall.x, y, wall.z, wall.w, wall.h, wall.d, paint.hall!);
+  }
+  cladding(b, wall, startsAtDoor);
 }
 
 function racks(b: Batch, rack: SceneryBox, random: () => number) {
@@ -58,23 +97,28 @@ function racks(b: Batch, rack: SceneryBox, random: () => number) {
   }
   for (let level = 0; level < 5; level++) {
     const y = 2 * level;
-    b.box(x, y + .11, z, w, .22, 2.48, 0xe26624);
+    b.box(x, y + .105, z, w, .23, 2.48, 0xe26624);
     for (let j = 0; j < bays; j++) {
       const h = 1.5 + random() * .26;
       const u = x - w / 2 + w * (j + .5) / bays;
-      b.box(u, y + .22 + h / 2, z, w / bays - .3, h, 2.12, random() > .35 ? 0xc59b69 : 0xf4dca3);
-      b.box(u, y + .22 + h / 2, z, .12, h, 2.17, 0x805938);
+      const color = random() > .35 ? 0xc59b69 : 0xf4dca3;
+      const half = (w / bays - .3 - .12) / 2;
+      for (const side of [-1, 1]) b.box(u + side * (half + .12) / 2, y + .22 + h / 2, z, half, h, 2.12, color);
+      b.box(u, y + .22 + h / 2, z, .12, h, 2.12, 0x805938);
     }
   }
 }
 
 /** Identification enamel above the service bays, inset into the wall ribs. */
-function signs(root: THREE.Group, b: Batch) {
+function signs(root: THREE.Group) {
   for (const [building, code, x, reverse] of [[FACTORY.A, 'A 01', -63, false], [FACTORY.B, 'B 02', 49, true]] as const) {
     const c = document.createElement('canvas');
-    c.width = 512;
-    c.height = 256;
+    c.width = 536;
+    c.height = 278;
     const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#e5e2cc';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.translate(12, 11);
     ctx.fillStyle = '#17364e';
     ctx.fillRect(0, 0, 512, 256);
     ctx.fillStyle = '#fff9df';
@@ -91,13 +135,24 @@ function signs(root: THREE.Group, b: Batch) {
     }
     const map = new THREE.CanvasTexture(c);
     map.colorSpace = THREE.SRGBColorSpace;
-    const sign = new THREE.Mesh(new THREE.PlaneGeometry(7, 3.5), new THREE.MeshLambertMaterial({ map }));
-    sign.position.set(x, 6.4, building.z1 + (reverse ? -.52 : .52));
+    // Print the lettering and hazard marks directly on the front of the enamel box.
+    const panel = new THREE.BoxGeometry(7.32, 3.8, .98);
+    const { uv, normal } = panel.attributes;
+    for (let i = 0; i < uv.count; i++) {
+      if (normal.getZ(i) !== 1) uv.setXY(i, .01, .01); // cream border on sides and back
+    }
+    const sign = new THREE.Mesh(panel, new THREE.MeshLambertMaterial({ map }));
+    sign.position.set(x, 6.4, building.z1);
     if (reverse) sign.rotation.y = Math.PI;
-    sign.receiveShadow = true;
-    b.box(x, 6.4, building.z1, 7.32, 3.8, .98, cream);
+    sign.receiveShadow = sign.castShadow = true;
     root.add(sign);
   }
+}
+
+function chimney(b: Batch, x: number, z: number, r: number, top: number, first: number, pitch: number, half: number) {
+  const bands: [number, number, number][] = [];
+  for (let y = first; y + half < top; y += pitch) bands.push([y - half, y + half, cream]);
+  b.bandedCylinder(x, z, r, 0, top, rust, bands);
 }
 
 function yard(b: Batch, glass: Batch, items: SceneryItem[]) {
@@ -109,13 +164,14 @@ function yard(b: Batch, glass: Batch, items: SceneryItem[]) {
     if (it.kind === 'cyl') {
       if (mat === 'post') continue;
       const { y1, r } = it;
-      b.cylinder(x, (y0 + y1) / 2, z, r, y1 - y0, color);
       if (mat === 'chimney') {
-        for (let y = 22; y < 50; y += 10) b.cylinder(x, y, z, r + .03, 4.8, cream);
+        chimney(b, x, z, r, y1 - .5, 22, 10, 2.4);
         b.cylinder(x, y1, z, r + .3, 1, dark);
       } else {
-        for (let y = y0 + .27; y < y1; y += 4) b.cylinder(x, y, z, r + .06, .16, 0x7f8b91);
-        b.cylinder(x, y1 - .6, z, r + .08, .85, blue);
+        const bands: [number, number, number][] = [];
+        for (let y = y0 + .27; y < y1 - 1.11; y += 4) bands.push([y - .08, y + .08, 0x7f8b91]);
+        bands.push([y1 - 1.025, y1 - .175, blue]);
+        b.bandedCylinder(x, z, r, y0, y1, color, bands);
         for (const dx of [-.46, .46]) b.cylinder(x + dx, (y0 + y1) / 2, z + r + .1, .065, y1 - y0, yellow);
         for (let y = y0 + .42; y < y1; y += .55) b.box(x, y, z + r + .1, .94, .07, .08, dark);
       }
@@ -123,7 +179,9 @@ function yard(b: Batch, glass: Batch, items: SceneryItem[]) {
     }
     const { w, d, h, yaw } = it;
     const y = y0 + h / 2;
-    if (mat === 'rack') {
+    if (mat === 'hall') {
+      addHallWall(b, it);
+    } else if (mat === 'rack') {
       racks(b, it, random);
     } else if (mat === 'pipe') {
       b.cylinder(x, y, z, h / 2, w, z < -45 ? yellow : 0xb7c5c9, 0, Math.PI / 2);
@@ -132,12 +190,16 @@ function yard(b: Batch, glass: Batch, items: SceneryItem[]) {
       for (const offset of [0, h - 1]) b.box(x, y0 + offset + .5, z, w, 1, d, blue);
       glass.box(x, y, z, w, h - 2, .07, 0xaed6e5);
       for (let u = x - w / 2; u < x + w / 2; u += 5) {
-        b.box(u, y, z, .22, h, d + .14, dark);
+        b.box(u, y, z, .22, h - .08, d + .14, dark);
         b.beam(u, y0 + 1, z, u + 5, y0 + h - 1, z, .28, cream);
       }
     } else {
-      b.box(x, y, z, w, h, d, color, yaw);
-      if (mat === 'hall') cladding(b, it);
+      // Crossbars and floor plates project beyond the columns at their joints.
+      if (mat === 'steel' && z === -45 && d === 3.5) b.box(x, y, z, w + .12, h, d + .12, color);
+      else if (mat === 'grating') b.box(x, y, z, w + .1, h, d + .1, color);
+      else if (mat === 'hallTrim') b.box(x, y, z, w, h + .08, d, color);
+      else if (mat === 'gantry' && y0 === 0) b.box(x, y + .55, z, w, h - 1.1, d, color);
+      else b.box(x, y, z, w, h, d, color, yaw);
       if (mat === 'machine' || mat === 'pallet' || mat.startsWith('container')) {
         for (const dy of [-1, 1]) b.box(x, y + dy * (h / 2 - .1), z, w + .09, .16, d + .07, dark);
         if (mat.startsWith('container')) {
@@ -148,10 +210,10 @@ function yard(b: Batch, glass: Batch, items: SceneryItem[]) {
       if (mat === 'post') b.box(x, y0 + h, z, 3.5, .45, 1, dark);
       if (mat === 'roof' && d >= 40) {
         for (let u = x - w / 2 + 4; u < x + w / 2; u += 9) {
-          b.box(u, y0 - .44, z, .42, .88, d - 1, dark);
+          b.box(u, y0 - .3425, z, .42, .785, d - 1, dark);
           b.box(u, y0 - .81, z, .85, .15, d - 1, dark);
           b.box(u, y0 + .62, z, 2.6, .34, d - 10, 0x82acbf);
-          for (let a = z - d / 2 + 6; a < z + d / 2 - 5; a += 6) b.box(u, y0 + .64, a, 2.71, .38, .17, cream);
+          for (let a = z - d / 2 + 6; a < z + d / 2 - 5; a += 6) b.box(u, y0 + .665, a, 2.71, .33, .17, cream);
         }
       }
     }
@@ -172,20 +234,18 @@ function yard(b: Batch, glass: Batch, items: SceneryItem[]) {
 
   // Conveyor, side rails, and the two high doors to the enclosed bridge.
   for (let u = -29; u < 10; u += 2) b.box(u, galleryFloor + .93, galleryZ - 2.2, .14, .09, .95, yellow);
-  for (const u of [-29.6, 9.6]) for (const k of [-1, 1]) b.box(u, 10.4, galleryZ + k * 2.85, .4, galleryRoof - galleryFloor, .22, yellow);
-  for (const [x, z] of [[-75, -50], [60, -70]]) {
-    for (const k of [-1, 1]) {
-      b.box(x + k * 5.18, 4, z, .36, 8, 1.1, dark);
-      for (let y = .5; y < 8; y += 1) b.box(x + k * 5.18, y, z, .39, .45, 1.14, yellow);
-    }
-    b.cylinder(x, 8.45, z + .25, .46, 11.3, blue, 0, Math.PI / 2);
+  for (const u of [-29.6, 9.6]) {
+    for (const k of [-1, 1]) b.box(u, (galleryFloor + galleryRoof) / 2, galleryZ + k * 2.85, .4, galleryRoof - galleryFloor - .2, .22, yellow);
+  }
+  for (const { door, z1 } of [FACTORY.A, FACTORY.B]) {
+    b.cylinder(door.c, door.y1 + .45, z1 + .25, .46, door.w + 1.3, blue, 0, Math.PI / 2);
   }
   for (const k of [-1, 1]) {
     const z = 24 + 4 * k;
     for (let j = 0; j < 6; j++) {
       const u = -10 + j * 4;
-      b.beam(u, 12, z, u + 2, 14.1, z, .3, rust);
-      b.beam(u + 2, 14.1, z, u + 4, 12, z, .3, rust);
+      b.beam(u + .12, 12.13, z, u + 1.88, 13.97, z, .3, rust);
+      b.beam(u + 2.12, 13.97, z, u + 3.88, 12.13, z, .3, rust);
     }
     b.box(2, 12, z, 27, .52, .5, rust);
     b.box(2, 14.1, z, 27, .5, .5, rust);
@@ -201,8 +261,10 @@ function harbor(b: Batch) {
       const u = x + k * 9;
       b.beam(u, 0, 351, u, 48, 357, 2, rust);
       b.beam(u, 0, 381, u, 31, 367, 2.5, rust);
-      b.box(u, 31, 344, 2, 2.8, 110, rust);
-      for (const z of [291, 310, 397]) b.beam(u, 48, 357, u, 32, z, .55, dark);
+      b.box(u, 31, 344, 2.24, 2.8, 110, rust);
+      for (const [dx, z] of [[-.55, 291], [.55, 310], [0, 397]]) {
+        b.beam(u + dx, 48, 357, u + dx, 32, z, .55, dark);
+      }
     }
     b.box(x, 32, 382, 23, 6, 14, cream);
     b.box(x, 30, 318, 20, 3, 4, dark);
@@ -213,21 +275,19 @@ function harbor(b: Batch) {
     const z = x < -170 ? -65 : -172;
     const h = 18 + 9 * Math.sin(x);
     for (const u of [x, x + 14]) {
-      b.cylinder(u, h / 2, z, 6.8, h, 0x84949f);
-      b.cylinder(u, h - 1.82, z, 6.94, 2, blue);
+      b.bandedCylinder(u, z, 6.8, 0, h - .35, 0x84949f, [[h - 2.82, h - .82, blue]]);
       b.cylinder(u, h, z, 6.97, .7, cream);
     }
     b.box(x + 6, 4, z + 17, 28, 8, 14, 0x687c89);
     if (x < -110 || x > 90) {
-      b.cylinder(x - 6, 22, z - 19, 2.6, 44, rust);
-      for (let y = 23; y < 43; y += 8) b.cylinder(x - 6, y, z - 19, 2.71, 3.8, cream);
+      chimney(b, x - 6, z - 19, 2.6, 44, 23, 8, 1.9);
     }
   }
   // Container ship alongside.
-  b.box(-60, 3.3, 311, 157, 6.7, 28, dark);
+  b.box(-60, 4.45, 311, 157, 4.4, 28, dark);
   b.box(-60, 1.1, 311, 158, 2.3, 28.5, rust);
   b.box(-121, 12, 311, 16, 12, 22, cream);
-  b.box(-121, 17, 311, 19, 2, 27, blue);
+  b.box(-121, 17.1, 311, 19, 2.2, 27, blue);
   for (let i = 0; i < 9; i++) {
     for (let j = 0; j < 3; j++) {
       b.box(-104 + i * 13, 8 + 2.6 * j, 311, 12, 2.55, 24, [blue, rust, yellow, 0x4c948e][(7 * i + j) % 4]);
@@ -238,7 +298,7 @@ function harbor(b: Batch) {
 export function addFactory(root: THREE.Group, solids: Batch, items: SceneryItem[]) {
   const glass = new Batch(), lights = new Batch(), stripes = new Batch(), far = new Batch();
   yard(solids, glass, items);
-  signs(root, solids);
+  signs(root);
   harbor(far);
   far.build(root, false);
   glass.build(root, false, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: .19, depthWrite: false }));
@@ -252,23 +312,31 @@ export function addFactory(root: THREE.Group, solids: Batch, items: SceneryItem[
   }
   for (let x = -26; x < 10; x += 6) lights.box(x, 13.3, -96, 3, .14, .45, 0xfff4ce);
   lights.build(root, false, new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }));
-  const line = (x: number, z: number, w: number, d: number, color = yellow, yaw = 0) => stripes.box(x, .004, z, w, .004, d, color, yaw);
-  for (const x of [-79, -71]) line(x, -60, .19, 66);
+  const line = (x: number, z: number, w: number, d: number, color = yellow, yaw = 0) => stripes.pavementMark(x, z, w, d, color, yaw);
+  const lanes = [-79, -71, 56, 66];
+  // Cut the white cross traffic markings at each yellow lane boundary.
+  const crossLine = (x: number, z: number, width: number, depth: number) => {
+    let left = x - width / 2;
+    const right = x + width / 2;
+    for (const lane of lanes) {
+      if (lane + .1 <= left || lane - .1 >= right) continue;
+      const end = lane - .1;
+      if (end > left) line((left + end) / 2, z, end - left, depth, cream);
+      left = lane + .1;
+    }
+    if (right > left) line((left + right) / 2, z, right - left, depth, cream);
+  };
+  for (const x of lanes) line(x, x < 0 ? -60 : -58, .2, x < 0 ? 66 : 56);
   for (const z of [-100, -92]) line(34, z, 44, .2);
-  for (const x of [56, 66]) line(x, -58, .2, 56);
-  for (const z of [-34, -25, 35, 61]) line(0, z, 258, .18, cream);
+  crossLine(0, -34, 258, .18);
+  for (const z of [-25, 35, 61]) line(0, z, 258, .18, cream);
   for (let x = -134; x < 135; x += 7) {
-    line(x, -29.5, 3, .22, cream);
+    if (x < 0) crossLine(x, -29.5, 3, .22);
+    else line(x, -29.5, 3, .22, cream);
     line(x, 46, .12, 14, cream);
     line(x, QUAY_Z - 2, 2.6, 1.5, yellow, .58);
     solids.cylinder(x, .33, QUAY_Z - 1, .29, .66, dark);
   }
   for (const x of [-85, -65, 50, 70]) for (let i = 0; i < 6; i++) line(x - 2 + i, x < 0 ? -47 : -67, .42, 3.5, yellow, .48);
-  const material = new THREE.MeshLambertMaterial({
-    vertexColors: true,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -2,
-  });
-  stripes.build(root, false, material).receiveShadow = true;
+  stripes.build(root, false).receiveShadow = true;
 }

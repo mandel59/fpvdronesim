@@ -12,8 +12,7 @@ const wood = 0x784128, trim = 0xffebc3, red = 0xb03626;
 /** The mill's four fixed sails face the start field. */
 function mill(b: Batch, collision: CollisionWorld) {
   const x = 32, z = -29;
-  b.cylinder(x, 8, z, 3.8, 16, 0xe8d5a7);
-  for (const y of [1, 10.4, 15.8]) b.cylinder(x, y, z, 3.91, .38, wood);
+  b.bandedCylinder(x, z, 3.8, 0, 16, 0xe8d5a7, [[.81, 1.19, wood], [10.21, 10.59, wood], [15.61, 15.99, wood]]);
   for (let i = 0; i < 12; i++) {
     const a = i * Math.PI / 6;
     const dx = Math.sin(a), dz = Math.cos(a);
@@ -44,10 +43,10 @@ function mill(b: Batch, collision: CollisionWorld) {
         0,
         a,
       );
-    sail(4.9, 0, 9.8, .29, 4.65, wood);
+    sail(5.03, 0, 9.54, .29, 4.65, wood);
     sail(6.4, 1, 6.6, 1.85, 4.56, trim);
     sail(6.4, 1.95, 6.8, .14, 4.7, wood);
-    for (let r = 3.1; r < 10; r += 1.1) sail(r, 1, .12, 2.2, 4.72, wood);
+    for (let r = 3.1; r < 10; r += 1.1) sail(r, 1, .12, 2.2, 4.82, wood);
     for (let r = .3; r < 10; r += .45) {
       const offset = r < 3 ? 0 : 1, u = r * dx - offset * dy;
       collision.add(
@@ -66,8 +65,10 @@ function farm(b: Batch, items: SceneryItem[], collision: CollisionWorld) {
   for (const it of items) {
     if (it.kind === 'cyl') {
       if (it.mat === 'hay') {
-        b.cylinder(it.x, it.y0 + .725, it.z, it.r, 1.45, 0xe9b54a);
-        for (const y of [.26, 1.19]) b.cylinder(it.x, it.y0 + y, it.z, it.r + .018, .075, 0x9d702d);
+        b.bandedCylinder(it.x, it.z, it.r, it.y0, it.y1, 0xe9b54a, [
+          [it.y0 + .2225, it.y0 + .2975, 0x9d702d],
+          [it.y1 - .2975, it.y1 - .2225, 0x9d702d],
+        ]);
       }
       continue;
     }
@@ -79,29 +80,36 @@ function farm(b: Batch, items: SceneryItem[], collision: CollisionWorld) {
         b.box(x + t * Math.cos(yaw), y0 + h / 2, z - t * Math.sin(yaw), .2, h, .2, wood, yaw);
       }
       for (const y of [.43, .88]) b.box(x, y0 + y * h, z, w, .14, d, 0xbe8950, yaw);
+    } else if (it.mat === 'barn' || (y0 === 0 && h > Math.max(w, d))) {
+      // Both ends of the barn walls and upright posts are already enclosed.
+      b.postSection(x, h / 2, z, w, h, it.mat === 'barn' ? red : wood, yaw, d);
     } else {
-      b.box(x, y0 + h / 2, z, w, h, d, it.mat === 'barn' ? red : wood, yaw);
+      b.box(x, y0 + h / 2, z, w, h, d, wood, yaw);
     }
   }
   // Pitched roof, gable boards, truss webs and raised battens on both walls.
+  const pitch = .36, roofY = 8.76, gableBase = 7.32;
+  for (const x of [37.8, 64.2]) b.box(x, 6.74, -72, .55, .48, 16, trim);
+  b.box(51, roofY + 4.3 * Math.tan(pitch) + .06, -72, 27.66, .22, .42, 0x364857);
   for (const k of [-1, 1]) {
-    b.box(51, 8.76, -72 + k * 4.3, 27.6, .24, 9.36, 0x364857, 0, k * .36);
+    b.box(51, roofY, -72 + k * 4.3, 27.6, .24, 9.06, 0x364857, 0, k * pitch);
     b.box(51, 7.05, -72 + k * 8.6, 27.8, .38, .3, trim);
     for (let i = 0; i < 16; i++) {
-      const h = (16 - i) * .2;
-      b.box(51, 7.22 + h / 2, -72 + k * (.25 + .5 * i), 26.4, h, .51, i % 2 ? red : 0x993222);
-      collision.add(boxCollider(new THREE.Vector3(51, 7.22 + h / 2, -72 + k * (.25 + .5 * i)), new THREE.Vector3(13.2, h / 2, .25)));
+      // Fit the outer (lower) edge of every board under the roof skin.
+      const h = roofY + (4.3 - .5 * (i + 1)) * Math.tan(pitch) - gableBase;
+      const y = gableBase + h / 2, z = -72 + k * (.25 + .5 * i);
+      b.box(51, y, z, 26.4, h, .5, i % 2 ? red : 0x993222);
+      collision.add(boxCollider(new THREE.Vector3(51, y, z), new THREE.Vector3(13.2, h / 2, .25)));
     }
-    for (let x = 38; x <= 64; x++) b.box(x, 3.5, -72 + k * 7.85, .1, 7, .12, 0x8e3023);
+    for (let x = 38; x <= 64; x++) b.box(x, 3.47, -72 + k * 7.85, .1, 6.9, .12, 0x8e3023);
     for (const x of [37.8, 64.2]) {
-      b.box(x, 3.5, -72 + k * 7.25, .38, 7, .7, trim);
-      b.beam(x, 7, -72 + k * 8.6, x, 10.32, -72, .36, trim);
-      b.box(x, 6.74, -72, .55, .48, 16, trim);
+      b.postSection(x, 3.4, -72 + k * 7.25, .38, 6.8, trim, 0, .7);
+      b.beam(x, 7, -72 + k * 8.6, x, 10.28, -72 + k * .1, .36, trim);
     }
     for (const x of [38, 44.5, 51, 57.5, 64]) b.beam(x, 4.3, -72 + k * 7.2, x, 6.6, -72 + k * 4.9, .26, 0xc68a53);
     for (const x of [47, 56, 76, 85]) {
       for (const sign of [-1, 1]) {
-        b.beam(x, 2.1, -8 + 2 * k, x + 2.5 * sign, 5.12, -8 + 2 * k, .38, 0xa67042);
+        b.beam(x + .18 * sign, 2.32, -8 + 2 * k, x + 2.5 * sign, 5.12, -8 + 2 * k, .38, 0xa67042);
       }
     }
   }

@@ -147,8 +147,8 @@ function building(
  * the quayside gantry and outdoor conveyor -> yard.
  */
 export const FACTORY = {
-  A: { x0: -100, x1: -30, z0: -110, z1: -50, h: 15 },
-  B: { x0: 10, x1: 70, z0: -120, z1: -70, h: 14 },
+  A: { x0: -100, x1: -30, z0: -110, z1: -50, h: 15, door: { c: -75, w: 10, y0: 0, y1: 8 } },
+  B: { x0: 10, x1: 70, z0: -120, z1: -70, h: 14, door: { c: 60, w: 10, y0: 0, y1: 8 } },
   /** enclosed conveyor gallery from A's window to B, along z = galleryZ */
   galleryZ: -96,
   galleryFloor: 7.6,
@@ -164,7 +164,7 @@ function factory(): SceneryItem[] {
 
   // ================= A: assembly hall
   building(s, A, {
-    s: [{ c: -75, w: 10, y0: 0, y1: 8 }], // roller door from the yard
+    s: [A.door], // roller door from the yard
     e: [{ c: gz, w: 8, y0: 8, y1: 13 }], // high window onto the conveyor gallery
   });
   // a row of columns across the hall (the course threads between two of them)
@@ -197,7 +197,7 @@ function factory(): SceneryItem[] {
   // ================= B: high-bay warehouse
   building(s, B, {
     w: [{ c: gz, w: gw * 2, y0: gf, y1: gr }], // the gallery comes in high up
-    s: [{ c: 60, w: 10, y0: 0, y1: 8 }], // loading door
+    s: [B.door], // loading door
   });
   // pallet racks (10 m high) in rows along x; the course dives down the aisle at z = -96.
   // The rows south of it stop short so the turn towards the door stays clear.

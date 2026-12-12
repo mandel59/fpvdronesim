@@ -2,12 +2,20 @@ import * as THREE from 'three';
 import { seededRng } from './rng';
 
 const cube = new THREE.BoxGeometry();
+const paint = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
 // Only the four vertical faces. Adjacent sections of a post share an edge, with no internal caps.
 const openPost = new THREE.BoxGeometry();
 openPost.setIndex(Array.from(openPost.index!.array).filter((i) => openPost.attributes.normal.getY(i) === 0));
 const pin = new THREE.CylinderGeometry(1, 1, 1, 6);
 const pipe = new THREE.CylinderGeometry(1, 1, 1, 10);
 const drum = new THREE.CylinderGeometry(1, 1, 1, 22);
+function sleeve(sides: number) {
+  return {
+    wall: new THREE.CylinderGeometry(1, 1, 1, sides, 1, true),
+    lid: new THREE.CircleGeometry(1, sides, -Math.PI / 2),
+  };
+}
+const smallSleeve = sleeve(10), largeSleeve = sleeve(22);
 const crown = new THREE.DodecahedronGeometry(1);
 const stone = new THREE.IcosahedronGeometry(1);
 const unit = new THREE.Vector3(0, 1, 0);
@@ -53,10 +61,17 @@ export class Batch {
     this.append(cube, tint, 0.24);
   }
 
-  postSection(x: number, y: number, z: number, width: number, height: number, tint: number, yaw: number) {
+  pavementMark(x: number, z: number, width: number, depth: number, tint: number, yaw = 0) {
+    this.rot.setFromAxisAngle(unit, yaw);
+    this.pos.set(x, .006, z);
+    this.scale.set(width, 1, depth);
+    this.append(paint, tint);
+  }
+
+  postSection(x: number, y: number, z: number, width: number, height: number, tint: number, yaw: number, depth = width) {
     this.rot.setFromAxisAngle(unit, yaw);
     this.pos.set(x, y, z);
-    this.scale.set(width, height, width);
+    this.scale.set(width, height, depth);
     this.append(openPost, tint, 0.24);
   }
 
@@ -65,6 +80,33 @@ export class Batch {
     this.pos.set(x, y, z);
     this.scale.set(r, h, r);
     this.append(r > 1.6 ? drum : r < .32 ? pin : pipe, tint, 0.22);
+  }
+
+  /** Paint bands directly into the side wall. Consecutive sections share a
+   * circumference, with lids only at exposed ends. The ground closes the base at y=0. */
+  bandedCylinder(x: number, z: number, r: number, bottom: number, top: number, tint: number, bands: [number, number, number][]) {
+    const { wall, lid } = r > 1.6 ? largeSleeve : smallSleeve;
+    this.rot.identity();
+    let y = bottom;
+    const section = (end: number, color: number) => {
+      if (end <= y) return;
+      this.pos.set(x, (y + end) / 2, z);
+      this.scale.set(r, end - y, r);
+      this.append(wall, color);
+      y = end;
+    };
+    for (const [lo, hi, color] of bands) {
+      section(lo, tint);
+      section(hi, color);
+    }
+    section(top, tint);
+    this.scale.set(r, r, 1);
+    for (const side of [-1, 1]) {
+      if (side < 0 && bottom === 0) continue;
+      this.pos.set(x, side > 0 ? top : bottom, z);
+      this.rot.setFromEuler(this.euler.set(-side * Math.PI / 2, 0, 0));
+      this.append(lid, tint);
+    }
   }
 
   beam(x: number, y: number, z: number, x2: number, y2: number, z2: number, width: number, tint: number) {

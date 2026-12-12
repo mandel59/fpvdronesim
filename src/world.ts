@@ -117,8 +117,9 @@ function addCourse(root: THREE.Group, course: Course, gates: Gate[]) {
       for (const side of [-2.5, 2.5]) {
         const x = p.x + dir.z * side, z = p.z - dir.x * side;
         cones.box(x, .035, z, .32, .07, .32, 0x243342);
-        cones.box(x, .16, z, .19, .24, .19, 0xff601a);
-        cones.box(x, .235, z, .2, .055, .2, 0xfffaf2);
+        cones.postSection(x, .135, z, .19, .13, 0xff601a, 0);
+        cones.postSection(x, .2275, z, .19, .055, 0xfffaf2, 0);
+        cones.box(x, .2675, z, .19, .025, .19, 0xff601a);
       }
     }
   }
@@ -126,7 +127,7 @@ function addCourse(root: THREE.Group, course: Course, gates: Gate[]) {
   return addGateFrames(root, gates);
 }
 
-export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, course: Course, gateSize: number): World {
+export function buildWorld(scene: THREE.Scene, course: Course, gateSize: number): World {
   const root = new THREE.Group();
   root.name = 'world';
   scene.add(root);
@@ -141,8 +142,6 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
   const desert = course.scenery === 'canyon';
   const solar = new THREE.Vector3(desert ? .48 : -.68, desert ? 1 : .85, .51).normalize();
   scene.fog = new THREE.FogExp2(desert ? 0xffd5ab : 0xc3e0f4, desert ? .0025 : .00195);
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = .94;
   root.add(new THREE.HemisphereLight(0xd9edff, desert ? 0xec9978 : 0xcac2a0, 1.72));
   const sun = new THREE.DirectionalLight(desert ? 0xffdfb9 : 0xffeed1, 3.05);
   sun.castShadow = true;
@@ -185,14 +184,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, co
       addCanyon(root, solids, rocks!);
       break;
   }
-  solids.cylinder(start.pos.x, 0, start.pos.z, 1.5, .01, 0x263544);
   solids.buildSolids(root, course.scenery === 'factory');
-  const padMark = new THREE.Mesh(new THREE.RingGeometry(.9, 1.05, 40), new THREE.MeshBasicMaterial({ color: 0xffcc00 }));
-  padMark.rotation.x = -Math.PI / 2;
-  padMark.position.set(start.pos.x, .007, start.pos.z);
-  padMark.material.polygonOffset = true;
-  padMark.material.polygonOffsetFactor = -1;
-  root.add(padMark);
   const setTarget = addCourse(root, course, gates);
   setTarget(0);
 
