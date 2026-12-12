@@ -4,6 +4,25 @@ import { BUTTON_ACTIONS, CHANNELS, defaultProfileFor, saveSettings, type ButtonA
 
 export type Action = ButtonAction;
 
+export type PauseCommand = 'up' | 'down' | 'select' | 'back' | 'resume';
+export interface PauseControls {
+  readonly open: boolean;
+  command(action: PauseCommand): void;
+}
+
+const PAUSE_KEYS: Record<string, PauseCommand> = {
+  ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'up', ArrowRight: 'down', KeyW: 'up', KeyS: 'down',
+  Space: 'select', Enter: 'select', NumpadEnter: 'select', Escape: 'back', KeyP: 'resume',
+};
+
+/** With only a pause switch assigned, use it for selection, including the Resume row. */
+export function pauseBindings(p: InputProfile) {
+  const b = p.buttons;
+  const select = b.next >= 0 ? b.next : b.pause;
+  const back = b.reset >= 0 ? b.reset : b.menu;
+  return { select, back, resume: b.pause === select ? -1 : b.pause };
+}
+
 const KEY_ACTIONS: Record<string, Action> = {
   KeyR: 'reset',
   KeyM: 'mode',
@@ -54,6 +73,7 @@ export class InputManager {
   gamepadName = '';
   onAction: (a: Action) => void = () => {};
   onDeviceLost: (name: string) => void = () => {};
+  pauseMenu?: PauseControls;
   flightEnabled = () => true;
   /** Set while the settings UI is detecting a button, so presses are not treated as actions. */
   suppressButtons = false;
@@ -62,9 +82,18 @@ export class InputManager {
   private kb: Sticks = { throttle: 0, yaw: 0, pitch: 0, roll: 0 };
   private prevButtons: boolean[] = [];
   private padIndex = -1;
+  private menuAxisReady = [false, false, false, false];
 
   constructor(private settings: Settings) {
     window.addEventListener('keydown', (e) => {
+      if (this.pauseMenu?.open) {
+        const command = e.code === 'Tab' ? (e.shiftKey ? 'up' : 'down') : PAUSE_KEYS[e.code];
+        if (command) {
+          e.preventDefault();
+          if (!e.repeat) this.pauseMenu.command(command);
+        }
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (target?.closest?.('input, select, textarea') && e.code !== 'Escape') return;
       // let a focused button handle Enter/Space itself (avoids double activation)
@@ -156,6 +185,33 @@ export class InputManager {
     return ch === 'throttle' ? txThrottle(v, p.tx) : txExpo(v, p.tx.expo[ch]);
   }
 
+  /** Consume the entire sample, including simultaneous buttons. A closing
+   * press must never double as reset, demo takeover or a tutorial step. */
+  private navigatePause(pad: Gamepad, p: InputProfile, buttons: boolean[]) {
+    const hit = (i: number) => i >= 0 && buttons[i] && !this.prevButtons[i];
+    const { select, back, resume } = pauseBindings(p);
+    const standard = pad.mapping === 'standard';
+    // Arm each axis separately so a held throttle never masks the other stick.
+    // Standard sticks follow screen directions even with inverted flight axes.
+    let move = 0;
+    for (let i = 0; i < (standard ? 4 : 1); i++) {
+      if (standard && p.throttleMode === 'absolute' && p.map.throttle.axis === i) continue;
+      const value = standard ? pad.axes[i] : -this.channelValue(pad, 'pitch');
+      if (Math.abs(value) < .32) this.menuAxisReady[i] = true;
+      else if (this.menuAxisReady[i] && Math.abs(value) > .65) {
+        if (Math.abs(value) > Math.abs(move)) move = value;
+        this.menuAxisReady[i] = false;
+      }
+    }
+    const action = hit(resume) ? 'resume'
+      : hit(back) || hit(p.buttons.menu) ? 'back'
+      : hit(select) ? 'select'
+      : standard && (hit(12) || hit(14)) ? 'up'
+      : standard && (hit(13) || hit(15)) ? 'down'
+      : move ? (move < 0 ? 'up' : 'down') : null;
+    if (action) this.pauseMenu?.command(action);
+  }
+
   update(dt: number): void {
     const pad = this.settings.input.source === 'auto' ? this.getGamepad() : null;
     // Also detect a change between polls, including a replacement at the same index.
@@ -174,12 +230,19 @@ export class InputManager {
       const p = this.profileFor(pad);
       for (const ch of CHANNELS) this.sticks[ch] = this.txValue(p, ch, this.channelValue(pad, ch));
       const btn = pad.buttons.map((b) => b.pressed);
+      if (changed) this.menuAxisReady.fill(false);
       if (!changed && !this.suppressButtons) {
-        for (const a of BUTTON_ACTIONS) {
-          const i = p.buttons[a];
-          if (i >= 0 && btn[i] && !this.prevButtons[i]) this.onAction(a);
+        const pause = p.buttons.pause;
+        if (this.pauseMenu?.open) this.navigatePause(pad, p, btn);
+        else if (btn[pause] && !this.prevButtons[pause]) this.onAction('pause');
+        else {
+          for (const a of BUTTON_ACTIONS) {
+            const i = p.buttons[a];
+            if (i >= 0 && btn[i] && !this.prevButtons[i]) this.onAction(a);
+          }
         }
       }
+      if (!this.pauseMenu?.open) this.menuAxisReady.fill(false);
       this.prevButtons = btn;
       return;
     }

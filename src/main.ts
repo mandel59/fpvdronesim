@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import './style.css';
+import './pause.css';
 import { rateSetpoint } from './controller';
 import { stickForRate } from './rates';
 import { MotorAudio } from './audio';
@@ -7,6 +8,7 @@ import { DemoMode } from './demo';
 import { createDroneModel } from './droneModel';
 import { fmtTime, Hud } from './hud';
 import { InputManager } from './input';
+import { PauseMenu } from './pause';
 import { flightDelta, FrameStats } from './frames';
 import { Quad } from './quad';
 import { CameraStabilizer, stabFovScale } from './stabilizer';
@@ -101,7 +103,6 @@ const camPos = new THREE.Vector3();
 const motorRpm = [0, 0, 0, 0];
 
 // ---------------------------------------------------------------- state
-let paused = false;
 let lostDevice = '';
 let simTime = 0;
 let flightTime = 0;
@@ -211,20 +212,20 @@ ui.setFlightMode = (mode) => {
 };
 function startDemo(): void {
   if (tutorial.active) tutorial.stop();
-  paused = false;
+  pause.close();
   lostDevice = '';
   demo.start();
 }
 /** Starts a tutorial course (default: angle until it is done, then acro). */
 function startTutorial(course?: TutorialCourseId): void {
   demo.stop();
-  paused = false;
+  pause.close();
   lostDevice = '';
   tutorial.start(course);
 }
 /**
  * Switches to another course in place: a new world, gates, records and wind, the drone back on the
- * new pad. The settings menu stays open.
+ * new pad. Both the settings and pause menus use the same transition.
  */
 function switchCourse(id: string): void {
   const next = courseById(id);
@@ -244,11 +245,20 @@ function rebuildWorld(next: Course): void {
   frames.reset();
   race.gates = world.gates;
   race.best = bestLaps.get(recordKey(course, world.gateSize));
-  resetDrone();
+  if (tutorial.active) tutorial.handleAction('reset'); // also rebase the step on the new gates
+  else resetDrone();
   chaseHeading.reset(quad.q);
   if (import.meta.env.DEV) Object.assign(window, { __sim: { ...(window as unknown as { __sim: object }).__sim, world } });
 }
 ui.onCourseChange = switchCourse;
+// Saved records only (demo laps never count).
+ui.bestLap = (id) => bestLaps.get(recordKey(courseById(id), settings.sim.gateSize));
+const pause = new PauseMenu(input, ui.bestLap, (id) => {
+  switchCourse(id);
+  saveSettings(settings);
+  showFlash(course.name);
+});
+input.pauseMenu = pause;
 
 ui.onStartTutorial = (course) => {
   ui.toggle(false);
@@ -259,11 +269,11 @@ ui.onStartDemo = () => {
   startDemo();
 };
 
-input.flightEnabled = () => !paused && !ui.open && !tutorial.offering && !document.hidden;
+input.flightEnabled = () => !pause.open && !lostDevice && !ui.open && !tutorial.offering && !document.hidden;
 input.onDeviceLost = (name) => {
   if (tutorial.offering) return;
-  lostDevice = name;
-  paused = true;
+  pause.close();
+  lostDevice = name || 'コントローラー';
 };
 input.onAction = (a) => {
   if (lostDevice && a !== 'menu' && a !== 'pause') return;
@@ -316,8 +326,8 @@ input.onAction = (a) => {
         showFlash('スロットルを下げてスティックを中央に');
         break;
       }
-      lostDevice = '';
-      paused = !paused;
+      if (lostDevice) lostDevice = '';
+      else pause.show(course);
       break;
     case 'mute':
       settings.audio.enabled = !settings.audio.enabled;
@@ -485,7 +495,7 @@ const HINT_ACTIONS: [ButtonAction, string][] = [
   ['tutorial', 'チュートリアル'],
   ['demo', 'デモ'],
   ['menu', '設定'],
-  ['pause', '一時停止'],
+  ['pause', 'ポーズ・コース選択'],
   ['reset', 'リセット'],
   ['mode', 'モード'],
   ['view', '視点'],
@@ -552,8 +562,6 @@ function measureHover(dt: number): void {
   hover.stable += dt;
   if (hover.stable > 2) hover.value = hover.avg;
 }
-// saved records only (demo laps never count)
-ui.bestLap = (id) => bestLaps.get(recordKey(courseById(id), settings.sim.gateSize));
 ui.hoverMeasurement = () => (isFinite(hover.value) ? { mixer: hover.value, live: hover.stable > 2 } : null);
 
 function renderFlight(dt: number): void {
@@ -643,6 +651,7 @@ function frame(now: number): void {
     quad.lastImpact = 0;
   }
 
+  if (pause.open) return; // keep the OSD as it was when the pilot paused
   const b = quad.battery;
   // craft attitude for the OSD horizon (body: -Z forward, +X right)
   _euler.setFromQuaternion(quad.q, 'YXZ');
@@ -662,7 +671,7 @@ function frame(now: number): void {
     armed: quad.armed,
     crashed: quad.crashed,
     needThrottleDown,
-    paused,
+    paused: !!lostDevice,
     // like Betaflight's OSD: the throttle channel (after the transmitter), not the motor command
     throttle: demo.active ? fcThrottleInverse(demo.throttle, settings.fc) : input.sticks.throttle,
     hSpeed: settings.osd.hSpeed ? Math.hypot(quad.vel.x, quad.vel.z) : null,

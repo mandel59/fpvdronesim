@@ -1,0 +1,195 @@
+/* The pause bar replaces only the bottom hints. Keep the flight and OSD in view. */
+body:has(#pause-bar:not([hidden])) :is(#hint, #tutorial),
+body:has(#course-picker[open]) :is(#hud, #pause-bar) {
+  visibility: hidden;
+}
+#pause-bar:not([hidden]) {
+  position: fixed;
+  bottom: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  white-space: nowrap;
+  padding: 4px 14px;
+  border-radius: 7px;
+  background: rgb(6 16 29 / 84%);
+  color: #f4f9ff;
+  font-size: 14px;
+}
+#pause-bar strong {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#pause-bar strong::before {
+  content: '';
+  width: 4px;
+  height: 13px;
+  border-inline: 3px solid #79e5f3;
+}
+#pause-actions {
+  display: flex;
+  gap: 5px;
+}
+#pause-actions button {
+  background: transparent;
+  border-color: transparent;
+  padding: 5px 14px;
+  font-size: 14px;
+  font-weight: 600;
+}
+#pause-actions .selected {
+  background: #79e5f3;
+  color: #092334;
+  outline: none;
+}
+#pause-bar span {
+  font-size: 12px;
+  color: #d3deee;
+}
+@media (max-width: 840px) {
+  #pause-bar span { display: none; }
+}
+@media (max-width: 610px) {
+  #pause-bar:not([hidden]) { gap: 6px; padding: 3px 6px; bottom: 72px; }
+  #pause-actions button { padding: 4px 8px; }
+}
+
+#course-picker::backdrop {
+  background: rgb(3 9 20 / 52%);
+}
+#course-picker {
+  width: min(750px, 96vw);
+  max-width: none;
+  max-height: 94dvh;
+  padding: clamp(14px, 3vw, 28px);
+  border: 1px solid #40576b;
+  border-radius: 16px;
+  background: linear-gradient(125deg, #19293dfc, #0a1423fa);
+  color: #f4f9ff;
+  box-shadow: 0 16px 64px #02071288;
+}
+#pause-title {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 0 0 20px;
+  font-size: 23px;
+  letter-spacing: .06em;
+}
+#pause-title::before {
+  content: '';
+  width: 5px;
+  height: 20px;
+  border-inline: 5px solid #6fe2f2;
+}
+.pause-body {
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  gap: 24px;
+}
+#pause-choices {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+}
+#pause-choices button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 50px;
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: #21334a;
+  border-color: #32475e;
+  font-size: 16px;
+  font-weight: 600;
+  text-align: left;
+}
+#pause-choices .selected {
+  color: #092334;
+  background: #79e5f3;
+  border-color: #a2f2fb;
+  outline: none;
+}
+#pause-choices small {
+  font-size: 12px;
+  border: 1px solid;
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+.course-preview svg {
+  display: block;
+  width: 100%;
+  height: clamp(100px, 22vh, 164px);
+  border-radius: 8px;
+  color: #65ddea;
+  background-color: #0b1727;
+  background-image: linear-gradient(#28405870 1px, transparent 1px), linear-gradient(90deg, #28405870 1px, transparent 1px);
+  background-size: 22px 22px;
+  background-position: center;
+}
+.course-preview h3 {
+  font-size: 19px;
+  margin: 12px 0 4px;
+}
+.course-stats {
+  color: #82e4f3;
+  font-weight: 600;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.course-preview p {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: #c4d4e5;
+  line-height: 1.65;
+  min-height: 6.6em;
+}
+#course-picker footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 20px;
+  margin-top: 18px;
+  border-top: 1px solid #32475e;
+  padding-top: 14px;
+  color: #d3deee;
+  font-size: 13px;
+}
+:is(#course-picker, #pause-bar) kbd {
+  display: inline-block;
+  min-width: 26px;
+  margin-right: 4px;
+  padding: 2px 6px;
+  border: 1px solid #637993;
+  border-radius: 5px;
+  background: #24354a;
+  font: 600 13px system-ui, sans-serif;
+  text-align: center;
+}
+#pause-back {
+  margin-left: auto;
+  background: transparent;
+  border: 0;
+  padding: 4px;
+}
+#pause-back:hover { color: #79e5f3; }
+@media (max-width: 610px) {
+  .pause-body { grid-template-columns: auto; gap: 14px; }
+  .course-preview p { display: none; }
+  .course-preview svg { height: 112px; }
+  #course-picker footer { gap: 8px; }
+}
+@media (max-width: 610px), (max-height: 490px) {
+  #course-picker { padding: 12px; }
+  #pause-title { font-size: 18px; margin-bottom: 10px; }
+  #pause-choices { gap: 5px; }
+  #pause-choices button { min-height: 36px; font-size: 14px; padding: 6px 12px; }
+  #course-picker footer { margin-top: 10px; padding-top: 6px; }
+}
+@media (max-height: 490px) {
+  .course-preview p { display: none; }
+}

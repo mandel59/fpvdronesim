@@ -30,6 +30,121 @@ function controls(pads: (Gamepad | null)[] = []) {
   return { settings, input, key };
 }
 
+describe('pause menu input', () => {
+  function controller(mapping: GamepadMappingType = 'standard') {
+    const pads: (Gamepad | null)[] = [{ ...pad(0, 0), mapping }];
+    const { input } = controls(pads);
+    const actions: string[] = [];
+    const menu = {
+      open: false,
+      command(action: string) {
+        actions.push(action);
+        if (action === 'resume') this.open = false;
+      },
+    };
+    input.pauseMenu = menu;
+    input.flightEnabled = () => !menu.open;
+    input.onAction = action => {
+      actions.push('flight:' + action);
+      if (action === 'pause') menu.open = true;
+    };
+    const poll = (pressed: number[] = [], left = 0, right = 0, roll = 0) => {
+      pads[0] = {
+        ...pads[0]!, axes: [0, left, roll, right],
+        buttons: Array.from({ length: 16 }, (_, i) => ({
+          pressed: pressed.includes(i), touched: pressed.includes(i), value: Number(pressed.includes(i)),
+        })),
+      };
+      input.update(.016);
+    };
+    poll();
+    return { input, menu, actions, poll, pads };
+  }
+
+  it('consumes menu presses once and keeps them out of flight and tutorial controls', () => {
+    const { poll, actions } = controller();
+    poll([9, 0]); // simultaneous Start and A
+    poll([9]);
+    poll([13]);
+    poll([13]);
+    poll([0]);
+    poll([0]);
+    poll([12]);
+    poll([1]);
+    poll([8]);
+    poll([2, 3, 14]); // left, no mode, view or mute changes
+    poll([15]); // right, no turtle mode
+    poll([9, 1]);
+    poll([9, 1]); // still held after closing
+    expect(actions).toEqual(['flight:pause', 'down', 'select', 'up', 'back', 'back', 'up', 'down', 'resume']);
+    poll();
+    poll([1]);
+    expect(actions.at(-1)).toBe('flight:reset');
+  });
+
+  it('requires centring before navigation and between stick moves', () => {
+    const { poll, actions } = controller();
+    poll([9], -.9);
+    poll([], -.9);
+    poll();
+    poll([], .9);
+    poll([], .5);
+    poll([], .95);
+    poll();
+    poll([], 0, -.9);
+    expect(actions).toEqual(['flight:pause', 'down', 'up']);
+  });
+
+  it('lets the right stick navigate horizontally while the left holds throttle', () => {
+    const { poll, actions } = controller();
+    poll([9], -.8);
+    poll([], -.8);
+    poll([], -.8, 0, .9);
+    poll([0], -.8, 0, .9);
+    poll([], -.8);
+    poll([], -.8, -.9);
+    expect(actions).toEqual(['flight:pause', 'down', 'select', 'up']);
+  });
+
+  it('uses the pilot’s reassigned buttons and reports disconnects while paused', () => {
+    const { input, poll, actions, pads } = controller();
+    Object.assign(input.activeProfile()!.buttons, { pause: 5, next: 4, reset: 6 });
+    poll([5]);
+    poll([4]);
+    poll([6]);
+    expect(actions).toEqual(['flight:pause', 'select', 'back']);
+    input.onDeviceLost = vi.fn();
+    pads[0] = null;
+    input.update(.016);
+    expect(input.onDeviceLost).toHaveBeenCalledExactlyOnceWith('pad 0');
+  });
+
+  it('allows a transmitter with only a pause switch to select using pitch', () => {
+    const { input, poll, actions } = controller('');
+    input.activeProfile()!.buttons.pause = 2;
+    poll([2]);
+    poll();
+    poll([], -1);
+    poll([2]);
+    expect(actions).toEqual(['flight:pause', 'down', 'select']);
+  });
+
+  it('routes keys exclusively to the menu without zeroing throttle on Space', () => {
+    const { input, key } = controls();
+    const command = vi.fn();
+    input.pauseMenu = { open: true, command };
+    input.onAction = vi.fn();
+    input.flightEnabled = () => false;
+    input.setKeyboardThrottle(.42);
+    for (const code of ['ArrowDown', 'Enter', 'KeyW', 'Space', 'Escape', 'KeyR', 'KeyG', 'KeyP']) key(code);
+    key('Enter', 'keydown', true);
+    input.update(.2);
+    expect(command.mock.calls.flat()).toEqual(['down', 'select', 'up', 'select', 'back', 'resume']);
+    expect(input.onAction).not.toHaveBeenCalled();
+    expect(input.sticks.throttle).toBe(.42);
+  });
+});
+
 describe('flight input', () => {
   it.each([0, .42])('preserves %s throttle through paused keyboard input', (throttle) => {
     const { input, key } = controls();
