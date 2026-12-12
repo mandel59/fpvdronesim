@@ -1151,6 +1151,9 @@ export class SettingsUI {
       status,
       el('h3', { textContent: 'FPV カメラ' }),
       this.slider('視野角 (水平)', 60, 150, 1, () => q.fov, (x) => (q.fov = x), (x) => `${x}°`, () => this.D.quad.fov),
+      this.slider('アナログ映像ノイズ', 0, 1, .05, () => v.analogNoise, x => v.analogNoise = x,
+        x => x ? `${Math.round(x * 100)}%` : 'オフ', () => this.D.video.analogNoise),
+      el('p', { className: 'hint', textContent: 'FPV 視点と VR で映像に砂嵐や横筋を加えます。強くすると、帯状の乱れも目立つようになります。' }),
       this.select<StabMode>(
         'スタビライザー',
         [

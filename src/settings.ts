@@ -152,6 +152,8 @@ export interface Settings {
     capAlarmMah: number;
   };
   video: {
+    /** Strength of simulated analog video interference, 0 (off) to 1. */
+    analogNoise: number;
     /** electronic image stabilization of the FPV camera */
     stabilizer: StabMode;
     /** keep the FPV horizon level (roll removed) */
@@ -328,6 +330,7 @@ export function defaultSettings(): Settings {
       capAlarmMah: 1200,
     },
     video: {
+      analogNoise: 0,
       stabilizer: 'off',
       horizonLock: false,
     },
@@ -421,6 +424,7 @@ export function loadSettings(): Settings {
       const parsed = JSON.parse(raw);
       mergeInto(s as unknown as Record<string, unknown>, parsed);
       migrateThrottle(s, parsed);
+      if (s.video.analogNoise < 0 || s.video.analogNoise > 1) s.video.analogNoise = 0;
       if (!['off', 'normal', 'strong'].includes(s.video.stabilizer)) s.video.stabilizer = 'off';
       if (!COURSES.some((c) => c.id === s.courseId)) s.courseId = DEFAULT_COURSE_ID;
       if (s.osd.speedUnit !== 'kmh' && s.osd.speedUnit !== 'ms') s.osd.speedUnit = 'kmh';

@@ -4,6 +4,7 @@ import './pause.css';
 import { rateSetpoint } from './controller';
 import { stickForRate } from './rates';
 import { MotorAudio } from './audio';
+import { AnalogNoise } from './analogNoise';
 import { DemoMode } from './demo';
 import { createDroneModel } from './droneModel';
 import { fmtTime, Hud } from './hud';
@@ -47,6 +48,8 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = .94;
 document.getElementById('app')!.append(renderer.domElement);
 const scene = new THREE.Scene();
+const analogNoise = new AnalogNoise();
+scene.add(analogNoise);
 // the course decides the world, gates, start, pilot spot and elevation (air density)
 let course = courseById(settings.courseId);
 let world = buildWorld(scene, course, settings.sim.gateSize);
@@ -697,6 +700,7 @@ function prepareFlight(dt: number): THREE.PerspectiveCamera {
   });
   world.setTarget(race.next);
   const cam = updateCameras(dt);
+  analogNoise.update(cam === fpvCam ? settings.video.analogNoise : 0, simTime, cam.aspect, headset?.mode === 'stereo');
   cam.updateMatrixWorld();
   cam.getWorldPosition(camPos);
   updateWorld(world, camPos, simTime, model.group.visible);
