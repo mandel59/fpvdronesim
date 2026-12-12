@@ -8,6 +8,7 @@ import { addMeadow } from './meadow';
 import { addFactory } from './factory';
 import { addCanyon } from './canyon';
 import { addCity } from './city';
+import { onFootway } from './cityPlan';
 import { addStream } from './stream';
 import type { Gate } from './race';
 import type { Course } from './courses';
@@ -130,6 +131,7 @@ function addCourse(root: THREE.Group, course: Course, gates: Gate[]) {
       const t = (i + f) / gates.length, p = line.getPoint(t), dir = line.getTangent(t);
       for (const side of [-2.5, 2.5]) {
         const x = p.x + dir.z * side, z = p.z - dir.x * side;
+        if (course.scenery === 'city' && onFootway(x, z)) continue;
         cones.box(x, .035, z, .32, .07, .32, 0x243342);
         cones.postSection(x, .135, z, .19, .13, 0xff601a, 0);
         cones.postSection(x, .2275, z, .19, .055, 0xfffaf2, 0);

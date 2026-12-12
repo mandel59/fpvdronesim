@@ -1,54 +1,9 @@
 import * as THREE from 'three';
 import { boxCollider, type CollisionWorld } from './collision';
 import { Batch } from './geometry';
-import { seededRng } from './rng';
-import type { SceneryItem } from './scenery';
-
-// Both the luminous fixtures and their pools on the road use the same layout.
-const lamps = [-36, 36, 60].flatMap((road) => [-1, 1].flatMap((side) =>
-  (road === 60 ? [11, 30, 54] : [-87, -52, -27, 6, 29, 56]).map((z, i) => ({
-    x: road + 8.5 * side, z, side, tint: (i + side + (road > 0 ? 1 : 0)) % 3 ? 0x57dfff : 0xff508b,
-  }))));
-
-/** Bake lights and paint into one mipmapped map. No transparent decals or point lights. */
-export function paintStreets(ctx: CanvasRenderingContext2D) {
-  ctx.fillStyle = '#151831';
-  ctx.fillRect(-200, -200, 400, 400);
-  ctx.fillStyle = '#31294b';
-  ctx.fillRect(51, 0, 18, 70);
-  for (const z of [9, 38]) {
-    ctx.fillStyle = '#272642';
-    ctx.fillRect(36, z-7, 42, 14);
-    ctx.fillStyle = '#b7bacc';
-    for (let k = -5; k <= 5; k++) ctx.fillRect(49, z+k-.29, 3.3, .58);
-  }
-  for (const x of [-36, 36]) {
-    ctx.fillStyle = '#242843';
-    ctx.fillRect(x - 8, -165, 16, 330);
-    ctx.fillStyle = '#888da4';
-    for (const side of [-1, 1]) ctx.fillRect(x + side * 7.4, -160, .24, 320);
-    ctx.fillStyle = '#cb8d43';
-    for (let z = -160; z < 160; z += 8) ctx.fillRect(x - .14, z, .28, 3);
-    for (const z of [-58, 53]) {
-      ctx.fillStyle = '#a3acc5';
-      for (let k = -6; k <= 6; k++) ctx.fillRect(x + k - .31, z, .62, 3.6);
-    }
-  }
-  for (const z of [-72, 69]) {
-    ctx.fillStyle = '#262c47';
-    ctx.fillRect(-165, z - 7, 330, 14);
-    ctx.fillStyle = '#979cb0';
-    for (let x = -160; x < 160; x += 8) ctx.fillRect(x, z - .16, 3.5, .32);
-  }
-  for (const { x, z, side, tint } of lamps) {
-    ctx.fillStyle = '#' + tint.toString(16) + '11';
-    for (let i = 14; i > 0; i--) {
-      ctx.beginPath();
-      ctx.arc(x - side * 2.4, z, i * .78, 0, 2 * Math.PI);
-      ctx.fill();
-    }
-  }
-}
+import { blocks, driveway, footway, skyline } from './cityPlan';
+import { addStreets, lamps, parkedCar } from './streets';
+import type { SceneryBox, SceneryItem } from './scenery';
 
 /** A single draw for all towers. Filter the mullions, then fade unresolved
  * windows to the average of a row instead of leaving sparkling subpixels. */
@@ -59,27 +14,28 @@ function facadeMaterial() {
       '#include <begin_vertex>', `
       #include <begin_vertex>
       vec2 wall = abs(normal.x) > .5 ? position.zx : position.xz;
-      facade = vec3(wall.x / 2.2, position.y / 3.5, abs(normal.y) > .5 ? 0. : wall.y);
+      facade = vec3(wall.x / 2.2, (position.y - 4.5) / 3.5, abs(normal.y) > .5 ? 0. : wall.y);
     `);
     shader.fragmentShader = 'varying vec3 facade;\n' + shader.fragmentShader.replace(
       '#include <color_fragment>', /* glsl */ `
       #include <color_fragment>
       // Quantise the face ID before hashing. Subpixel interpolation error
       // would otherwise flip lamps on and off as the camera moves.
-      float id = floor(facade.z * 8. + .5);
+      float id = floor(facade.z * 8. + .5) + floor(vColor.r * 100.);
       float style = fract(id * .371);
       vec2 grid = facade.xy * vec2(style < .33 ? 1.45 : .86, 1.);
       vec2 cell = floor(grid);
       vec2 uv = abs(fract(grid) - .5);
       vec2 pixel = max(fwidth(grid), vec2(.0001));
-      vec2 pane = clamp(.5 + (vec2(.34+.13*style,.33) - uv) / pixel, 0., 1.);
+      vec2 extent = style < .28 ? vec2(.297,.31) : style < .65 ? vec2(.472,.33) : vec2(.44,.446);
+      vec2 pane = clamp(.5 + (extent - uv) / pixel, 0., 1.);
       vec3 seed = fract(vec3(cell, id) * vec3(.1031,.11369,.13787));
       seed += dot(seed, seed.yzx + 19.19);
       float light = fract((seed.x + seed.y) * seed.z);
       float row = fract(.173*cell.y + .71*id);
       float lit = step(.36 + .36*row, light);
       vec3 tint = mix(diffuseColor.rgb, vec3(1.,.7,.36), .8 * step(.83,light));
-      vec3 wall = vec3(.014,.023,.055) * (.6 + .6*row);
+      vec3 wall = mix(vec3(.068,.056,.067), vec3(.009,.017,.038), style) * (.86 + .25*row);
       float frame = smoothstep(.01, .01+pixel.x, uv.x) * smoothstep(.006,.006+pixel.y,abs(uv.y-.16));
       float transom = mix(1., frame, (1.-smoothstep(.016,.065,pixel.x)) * .82);
       vec3 glass = vec3(.02,.038,.085) + tint * lit * (.18 + .7*row) * transom * (.78+.45*fract(grid.y));
@@ -87,14 +43,90 @@ function facadeMaterial() {
       windows += tint * lit * .045 * (1.-uv.x) * (1.-uv.y);
       windows *= 1. - .28 * smoothstep(.4,.48,uv.y);
       windows = mix(windows, wall + diffuseColor.rgb*.082, smoothstep(.28,.85,max(pixel.x,pixel.y)));
+      if (facade.y < 0.) windows = vec3(.022,.029,.051);
       diffuseColor.rgb = facade.z == 0. ? vec3(.055,.066,.098) : windows;
     `);
   };
   return mat;
 }
 
-// One atlas of vertical shop signs, with independent quads on the street faces.
-function addSigns(root: THREE.Group, items: SceneryItem[]) {
+type Front = { x: number; z: number; nx: number; nz: number; width: number };
+
+/** Only walls adjoining a public footway have doors, awnings and signage.
+ * A corner parcel can have two frontages. Service alleys stay clear. */
+function streetFaces(b: SceneryBox): Front[] {
+  const block = blocks.find(p => b.x > p.west && b.x < p.east && b.z > p.north && b.z < p.south)!;
+  const faces: Front[] = [];
+  for (const side of [-1, 1]) {
+    const x = b.x + side * b.w / 2, z = b.z + side * b.d / 2;
+    if (Math.abs(x - (side < 0 ? block.west : block.east)) < footway + .1)
+      faces.push({ x, z: b.z, nx: side, nz: 0, width: b.d });
+    if (Math.abs(z - (side < 0 ? block.north : block.south)) < footway + .1)
+      faces.push({ x: b.x, z, nx: 0, nz: side, width: b.w });
+  }
+  return faces;
+}
+
+function shop(detail: Batch, light: Batch, face: Front, index: number, tint: number) {
+  const { x, z, nx, nz, width } = face;
+  const yaw = Math.atan2(nx, nz);
+  // Local x runs along the shopfront. Local z points towards the street.
+  const panel = (batch: Batch, u: number, y: number, out: number, w: number, h: number, d: number, color: number) =>
+    batch.box(x + nz*u + nx*out, y, z - nx*u + nz*out, w, h, d, color, yaw);
+  const stone = index % 2 ? 0xaaa7a1 : 0x586070;
+  const bays = Math.max(3, 2 * Math.floor(width / 7) - 1), pitch = (width-1.1) / bays;
+  const glass = [0x937758, 0x426882, 0x6e787e, 0xc7986c, 0x47526b][index%5];
+  panel(detail, 0, 4.14, .67, width-.25, .48, 1.34, stone);
+  panel(light, 0, 4.06, 1.36, width-.42, index%3 ? .07 : .28, .054, tint);
+  for (let i = 0; i < bays; i++) {
+    const u = (i - (bays-1)/2) * pitch, door = i === (bays-1)/2;
+    const w = pitch-.24;
+    panel(detail, u, 2.01, .068, w+.13, 3.7, .136, 0x29303c);
+    panel(light, u, door ? 1.64 : 1.94, .15, w, door ? 2.87 : 2.27, .03, door ? 0x374656 : glass);
+    panel(light, u, 3.48, .15, w, .49, .03, index%2 ? 0xffdaa6 : 0xafdaf3);
+    panel(detail, u, 1.67, .19, .07, 2.98, .05, 0x414650);
+    if (door) {
+      for (const sign of [-1, 1]) panel(detail, u+sign*.19, 1.33, .226, .04, .68, .09, 0xd2d5ce);
+    } else {
+      panel(detail, u, .59, .32, w+.18, .13, .4, stone);
+      panel(detail, u, 2.58, .19, w+.06, .054, .046, 0x484450);
+    }
+    if (i % 2 === 0) panel(detail, u-pitch/2, 2.03, .55, .28, 3.74, .5, stone);
+  }
+}
+
+/** The course crosses the top floor of a parking structure. Its north wall
+ * fronts a service street, with a driveway across the footway. */
+function garage(detail: Batch, light: Batch, b: SceneryBox) {
+  const { x, z, w, d, h } = b;
+  detail.box(x, h/2, z, w, h, d, 0x828798);
+  for (const side of [-1,1]) {
+    const wall = z + side * d/2;
+    for (const y of [2.45, 5.85]) {
+      light.box(x, y, wall + side*.03, w-.8, 1.95, .085, 0x253047);
+      light.box(x, y+.72, wall + side*.088, w-.95, .075, .045, 0xffe6bc);
+    }
+    for (let i = -3; i <= 3; i++) detail.box(x+i*6, 3.73, wall+side*.18, .51, 7.22, .44, 0xa6afc0);
+    detail.box(x, h+.38, wall-side*.18, w, .76, .36, 0x919ba9);
+    for (let i = -7; i <= 7; i++) {
+      if (side < 0 && i >= 3 && i <= 5) continue; // stairwell
+      light.box(x+2.62*i, h+.016, wall-side*3.35, .11, .032, 4.72, 0x8795b5);
+    }
+    for (const u of [-18, 18]) {
+      detail.box(x+u, h+.78, wall-side*.87, .18, 1.56, .18, 0x788496);
+      light.box(x+u, h+1.64, wall-side*.87, .27, .2, .27, 0xff5051);
+    }
+  }
+  detail.box(x+10, h+1.75, z-d/2+4, 5.6, 3.5, 4.5, 0x828fa8);
+  const north = z - d/2;
+  parkedCar(detail, light, x-9.17, h, north+3.4, 1, 0x8e4336);
+  parkedCar(detail, light, x+14.41, h, z+d/2-3.4, -1, 0xa9b5c4);
+  detail.box(driveway.x, 1.81, driveway.z-.2, driveway.width, 3.34, .44, 0x101725);
+  light.box(driveway.x, 3.62, driveway.z-.42, driveway.width-.15, .23, .14, 0x70f9c0);
+}
+
+// One atlas of vertical signs on selected frontages.
+function addSigns(root: THREE.Group, faces: Front[]) {
   const names = ['星空', 'ミライ', '電脳館', '銀河', 'ホテル', '夜光', 'シネマ', '音楽堂'];
   const canvas = document.createElement('canvas');
   canvas.width = 128 * names.length;
@@ -114,12 +146,12 @@ function addSigns(root: THREE.Group, items: SceneryItem[]) {
   });
   const pos: number[] = [], uv: number[] = [], indices: number[] = [];
   let index = 0;
-  for (const b of items) {
-    if (b.mat !== 'tower' || b.kind !== 'box' || b.h < 20) continue;
-    const side = Math.sign(b.x) * (Math.abs(b.x) > 36 ? -1 : 1);
-    const x = b.x + side * (b.w / 2 + .045), z = b.z + b.d * .31;
+  for (const { x, z, nx, nz, width } of faces) {
     const u = index % names.length / names.length, v = u + 1 / names.length, start = pos.length / 3;
-    pos.push(x, 5, z + side * 1.5, x, 5, z - side * 1.5, x, 17, z - side * 1.5, x, 17, z + side * 1.5);
+    for (const [offset, y] of [[-1.25, 5], [1.25, 5], [1.25, 15], [-1.25, 15]]) {
+      const col = width/2 - 1.84 + offset;
+      pos.push(x + nx*.06 + nz*col, y, z + nz*.06 - nx*col);
+    }
     uv.push(u, 0, v, 0, v, 1, u, 1);
     indices.push(start, start+1, start+2, start, start+2, start+3);
     index++;
@@ -144,37 +176,34 @@ function lampGlows(root: THREE.Group) {
   const map = new THREE.DataTexture(pixels, 64, 64);
   map.magFilter = THREE.LinearFilter;
   map.needsUpdate = true;
-  const points = new THREE.BufferGeometry().setFromPoints(lamps.map(({x,z,side}) => new THREE.Vector3(x - side*2.5, 6.57, z)));
+  const points = new THREE.BufferGeometry().setFromPoints(lamps.map(({x,z,dx,dz}) => new THREE.Vector3(x + dx, 6.57, z + dz)));
   points.setAttribute('color', new THREE.Float32BufferAttribute(lamps.flatMap(l => new THREE.Color(l.tint).toArray()), 3));
   root.add(new THREE.Points(points, new THREE.PointsMaterial({
-    size: 8, map, vertexColors: true, blending: THREE.AdditiveBlending, transparent: true,
+    size: 5, map, vertexColors: true, blending: THREE.AdditiveBlending, transparent: true,
     depthWrite: false, toneMapped: false,
   })));
 }
 
 export function addCity(root: THREE.Group, solids: Batch, items: SceneryItem[], collision: CollisionWorld) {
   const towers = new Batch(), neon = new Batch(), detail = new Batch();
-  const rng = seededRng(721);
+  const signs: Front[] = [];
+  addStreets(detail, neon);
   const windows = [0x85bbff, 0xf3c3a1, 0x72e4f8, 0xb8b4fa, 0xe2edff];
   const trim = [0xff377c, 0x41edff, 0xffad46, 0xa878ff];
   let i = 0;
   for (const b of items) {
     if (b.kind !== 'box') continue;
     const { x, y0, z, w, h, d } = b;
-    if (b.mat === 'tower') {
+    if (b.mat === 'garage') {
+      garage(detail, neon, b);
+    } else if (b.mat === 'tower') {
       const tint = trim[i % trim.length];
+      const faces = streetFaces(b);
+      for (const face of faces) shop(detail, neon, face, i, tint);
+      if (i % 3 !== 1 && faces.length) signs.push(faces[0]);
       towers.box(x, h / 2, z, w, h, d, windows[i++ % windows.length]);
-      // Overhanging canopies and lit fascias above the storefronts.
-      detail.box(x, 4.23, z, w + 1.8, .46, d + 1.8, 0x38415f);
-      neon.postSection(x, 4.26, z, w + 1.84, .19, tint, 0, d + 1.84);
-      neon.postSection(x, h - .56, z, w + .14, .32, tint, 0, d + .14);
-      // Raised kerb and a colonnade around the ground floor.
-      detail.box(x, .065, z, w + 1.96, .19, d + 1.96, 0x767894);
-      for (const side of [-1, 1]) {
-        const px = x + side * (w/2+.48);
-        for (let j = -2; j <= 2; j++) detail.box(px, 2.08, z + j*d*.22, .41, 3.84, .48, 0x57607b);
-      }
-      if (h > 10) {
+      if (i % 3 === 1) neon.postSection(x, h - .52, z, w + .14, .18, tint, 0, d + .14);
+      if (i % 2 === 0) {
         detail.box(x, h + 1.75, z, w*.57, 3.5, d*.64, 0x3c496a);
         detail.cylinder(x, h + 6.5, z, .2, 6, 0x7a7792);
         neon.cylinder(x, h + 9.7, z, .28, .4, 0xff3848);
@@ -186,28 +215,25 @@ export function addCity(root: THREE.Group, solids: Batch, items: SceneryItem[], 
         detail.box(x, 8.78, z+side*2.84, w, .12, .13, 0x8591a5);
         for (let j = 1-w/2; j < w/2; j += 2) detail.box(x+j, 8.36, z+side*2.84, .1, .72, .1, 0x627291);
       }
-    } else if (b.mat === 'pier') {
-      solids.box(x, h / 2, z, w, h, d, 0x536886);
-      neon.postSection(x, 1.3, z, w+.06, .35, 0xffba57, 0, d+.06);
+      // Portals set into the second floors at the ends of the footbridge.
+      for (const side of [-1, 1]) {
+        const end = x + side * (w/2 - .13);
+        detail.box(end, 9.7, z, .25, 3.4, 4.6, 0x424656);
+        neon.box(end - side * .145, 9.53, z, .05, 3.02, 4.15, 0x7294a8);
+        detail.box(end - side * .21, 9.53, z, .11, 3.06, .09, 0x51546a);
+        for (const offset of [-2.42, 2.42]) {
+          detail.beam(end, 4.72, z+offset, end-side*3.6, 7, z+offset, .32, 0x626d81);
+        }
+      }
     }
   }
-  for (const { x, z, side, tint } of lamps) {
-    detail.cylinder(x, 3.1, z, .095, 6.2, 0x8795aa);
-    detail.beam(x, 6.1, z, x - side * 2.5, 6.8, z, .15, 0x919db4);
-    neon.box(x - side * 2.5, 6.71, z, 1.45, .17, .55, tint);
-  }
-  // Secondary streets recede into the haze. Keep the distant towers out of the
-  // wind solver but give each a solid footprint for free flight.
-  for (let a = -9; a <= 9; a++) for (let b = -9; b <= 9; b++) {
-    if (Math.max(Math.abs(a), Math.abs(b)) < 4 || a*a + b*b > 85 || rng() < .14) continue;
-    const x = 36*a + 5*rng(), z = 36*b + 5*rng(), w = 15 + 14*rng(), d = 15 + 14*rng();
-    const h = 18 + 114*rng()**2;
-    towers.box(x, h/2, z, w, h, d, windows[Math.floor(rng()*windows.length)]);
+  for (const { x, z, w, d, h } of skyline) {
+    towers.box(x, h/2, z, w, h, d, windows[i++ % windows.length]);
     collision.add(boxCollider(new THREE.Vector3(x,h/2,z), new THREE.Vector3(w/2,h/2,d/2)));
-    if (h > 83) neon.postSection(x, h-.9, z, w+.23, .64, trim[a*a%4], 0, d+.23);
+    if (h > 83) neon.postSection(x, h-.9, z, w+.23, .48, trim[i%4], 0, d+.23);
   }
   towers.build(root, true, facadeMaterial());
-  addSigns(root, items);
+  addSigns(root, signs);
   lampGlows(root);
   neon.build(root, false, new THREE.MeshBasicMaterial({ vertexColors: true, toneMapped: false }));
   collision.setSurface(detail.build(root).geometry);

@@ -78,13 +78,13 @@ describe('courses', () => {
   it('starts fresh records on a revised layout and keeps the old ones (#009)', () => {
     const store = new MemoryStore();
     const old: Record<string, number> = { canyon: 21, 'canyon@2.4': 20 };
-    for (const [key, t] of [['meadow', 25], ['factory', 29], ['canyon#2', 28]] as const) {
+    for (const [key, t] of [['meadow', 25], ['factory', 29], ['canyon#2', 28], ['city', 30]] as const) {
       old[key] = t;
       old[key + '@2.4'] = t - 1;
     }
     store.setItem('fpvdronesim.bestLaps', JSON.stringify(old));
     const laps = new BestLaps(store);
-    const keys: Record<string, string> = { meadow: 'meadow#2', factory: 'factory#2', canyon: 'canyon#3' };
+    const keys: Record<string, string> = { meadow: 'meadow#2', factory: 'factory#2', canyon: 'canyon#3', city: 'city#2' };
     for (const course of COURSES) {
       const id = keys[course.id] ?? course.id;
       expect(recordKey(course, 1.8)).toBe(id);

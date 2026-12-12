@@ -71,6 +71,31 @@ export class Batch {
     this.append(paint, tint);
   }
 
+  /** One continuous raised pavement per block, with cut corners at crossings. */
+  pavement(x: number, z: number, w: number, d: number, tint: number, driveway?: { x: number; width: number }) {
+    const a = w / 2, b = d / 2, r = 2;
+    const cut = driveway ? driveway.x - x : 0, half = driveway ? driveway.width / 2 : 0;
+    const outline = new THREE.Shape([
+      new THREE.Vector2(-a+r,-b), new THREE.Vector2(a-r,-b), new THREE.Vector2(a,-b+r), new THREE.Vector2(a,b-r),
+      new THREE.Vector2(a-r,b),
+      ...(driveway ? [
+        new THREE.Vector2(cut+half,b), new THREE.Vector2(cut+half,b-2),
+        new THREE.Vector2(cut-half,b-2), new THREE.Vector2(cut-half,b),
+      ] : []),
+      new THREE.Vector2(-a+r,b), new THREE.Vector2(-a,b-r), new THREE.Vector2(-a,-b+r),
+    ]);
+    const kerb = new THREE.ExtrudeGeometry(outline, { depth: .18, bevelEnabled: false });
+    this.rot.setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+    this.pos.set(x, -.02, z);
+    this.scale.set(1, 1, 1);
+    this.append(kerb, tint);
+    kerb.dispose();
+    if (driveway) {
+      // Flush at the gutter and at the top of the footway.
+      this.box(driveway.x, .04, z-b+1, driveway.width, .08, Math.hypot(2,.16), tint, 0, -Math.atan(.08));
+    }
+  }
+
   postSection(x: number, y: number, z: number, width: number, height: number, tint: number, yaw: number, depth = width) {
     this.rot.setFromAxisAngle(unit, yaw);
     this.pos.set(x, y, z);

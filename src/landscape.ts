@@ -3,7 +3,7 @@ import type { Course } from './courses';
 import type { SceneryItem } from './scenery';
 import { EARTH_RADIUS, horizonDip, noiseField, QUAY_Z, Terrain } from './terrain';
 import { seededRng } from './rng';
-import { paintStreets } from './city';
+import { paintStreets } from './streets';
 
 /** R: broad cloud cover and mottling, G: fine detail, B: grit. One tile shared by
  * sky, ground and sea. No per-pixel noise loops or reflection render targets. */
@@ -32,7 +32,7 @@ function weatherTile() {
  * even with shadow maps disabled. The flight line follows the demo's smooth bends. */
 function siteMap(course: Course, items: SceneryItem[], rocks?: THREE.BufferGeometry) {
   const c = document.createElement('canvas');
-  c.width = c.height = 1024;
+  c.width = c.height = course.scenery === 'city' ? 2048 : 1024;
   const ctx = c.getContext('2d')!;
   ctx.scale(c.width / 400, c.width / 400);
   ctx.translate(200, 200);
@@ -258,12 +258,14 @@ export function addLandscape(
           // sample towards the eye to stretch the light across the wet asphalt.
           vec2 viewDir = normalize(cameraPosition.xz - p + .0001);
           vec2 reflected = p - viewDir * (4. + 8. * broad.r) + (grain.rg - .5) * vec2(1.2,2.);
-          vec3 glow = texture2D(map, reflected * vec2(.0025,-.0025) + .5).rgb;
+          // Sample a coarse mip so lane paint cannot cast a second, displaced stripe.
+          vec3 glow = texture2D(map, reflected * vec2(.0025,-.0025) + .5, 4.).rgb;
           float sheen = pow(1. - abs(normalize(cameraPosition-site).y), 3.);
           float wet = smoothstep(.18,.75,broad.r + .3*grain.r);
-          totalEmissiveRadiance += (vMapUv.x > 0. && vMapUv.x < 1. && vMapUv.y > 0. && vMapUv.y < 1.)
-            ? sampledDiffuseColor.rgb * (.32+.46*grain.g) + glow * (.13 + .95 * sheen * wet) * grain.g
-            : vec3(.006,.008,.02);
+          float blockFade = 1. - smoothstep(158.,198.,max(abs(p.x),abs(p.y)));
+          vec3 asphalt = sampledDiffuseColor.rgb * (.39+.32*grain.g);
+          vec3 reflections = min(glow, vec3(.26)) * (.12 + .69 * sheen * wet) * grain.g;
+          totalEmissiveRadiance += mix(vec3(.009,.012,.025),asphalt + reflections,blockFade);
         #endif
         #ifdef STREAM
           float bank = channel.y - abs(channel.x) + 4. * (broad.r - .5) + .85 * (grain.r - .5);
