@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { Course } from './courses';
 import { boxCollider, type CollisionWorld, cylCollider, sphereCollider } from './collision';
-import { sceneryFootprints, type SceneryItem } from './scenery';
+import { fenceParts, sceneryFootprints, type SceneryItem } from './scenery';
 import { Batch } from './geometry';
 import { racingLine } from './landscape';
 import { seededRng } from './rng';
@@ -73,13 +73,10 @@ function farm(b: Batch, items: SceneryItem[], collision: CollisionWorld) {
       continue;
     }
     const { x, y0, z, w, h, d, yaw } = it;
-    if (it.mat === 'timber' && d < .2) {
-      const n = Math.ceil(w / 3.2);
-      for (let i = 0; i <= n; i++) {
-        const t = (i / n - .5) * w;
-        b.box(x + t * Math.cos(yaw), y0 + h / 2, z - t * Math.sin(yaw), .2, h, .2, wood, yaw);
+    if (it.mat === 'fence') {
+      for (const p of fenceParts(it)) {
+        b.box(p.x, p.y0 + p.h / 2, p.z, p.w, p.h, p.d, p.w > .2 ? 0xbe8950 : wood, p.yaw);
       }
-      for (const y of [.43, .88]) b.box(x, y0 + y * h, z, w, .14, d, 0xbe8950, yaw);
     } else if (it.mat === 'barn' || (y0 === 0 && h > Math.max(w, d))) {
       // Both ends of the barn walls and upright posts are already enclosed.
       b.postSection(x, h / 2, z, w, h, it.mat === 'barn' ? red : wood, yaw, d);

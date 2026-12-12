@@ -10,7 +10,7 @@ import { addCanyon } from './canyon';
 import type { Gate } from './race';
 import type { Course } from './courses';
 import { Windsock } from './windsock';
-import { addGateColliders, BAR, buildGates, courseStart, gateParts, gateToWorld } from './track';
+import { addGateColliders, BAR, BOARD, buildGates, courseStart, gateParts, gateToWorld } from './track';
 
 export interface World {
   course: Course;
@@ -43,16 +43,27 @@ function addNumbers(root: THREE.Group, gates: Gate[]) {
     ctx.fillRect(col * 128, row * 128, 128, 128);
     ctx.fillStyle = '#f6fafb';
     ctx.fillText(String(i + 1), col * 128 + 64, row * 128 + 67);
+    const front = pos.length / 3;
     for (const side of [-1, 1]) {
       const k = pos.length / 3;
       for (const y of [0, 1]) {
         for (const x of [0, 1]) {
-          const p = gateToWorld(gate, (x - .5) * .76 * side, gate.halfH + BAR + .76 * y, .04 * side);
+          const p = gateToWorld(gate, (x - .5) * BOARD.size * side, gate.halfH + BAR + BOARD.size * y, BOARD.depth / 2 * side);
           pos.push(p.x, p.y, p.z);
           uv.push((col + .03 + .94 * x) / columns, 1 - (row + .97 - .94 * y) / rows);
         }
       }
       indices.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+    }
+    // Close the exposed edges with the atlas border. The lower edge rests on the rail.
+    for (const [a, b, c, d] of [[0, 2, 7, 5], [4, 6, 3, 1], [2, 3, 6, 7]]) {
+      const k = pos.length / 3;
+      for (const j of [a, b, c, d]) {
+        const offset = (front + j) * 3;
+        pos.push(pos[offset], pos[offset + 1], pos[offset + 2]);
+        uv.push((col + .06) / columns, 1 - (row + .06) / rows);
+      }
+      indices.push(k, k + 1, k + 2, k, k + 2, k + 3);
     }
   });
   const tex = new THREE.CanvasTexture(c);
@@ -178,7 +189,7 @@ export function buildWorld(scene: THREE.Scene, course: Course, gateSize: number)
       addMeadow(root, solids, course, items, collision, terrain);
       break;
     case 'factory':
-      addFactory(root, solids, items);
+      collision.setSurface(addFactory(root, solids, items));
       break;
     case 'canyon':
       addCanyon(root, solids, rocks!);

@@ -300,7 +300,8 @@ export function addFactory(root: THREE.Group, solids: Batch, items: SceneryItem[
   yard(solids, glass, items);
   signs(root);
   harbor(far);
-  far.build(root, false);
+  // Reuse the port mesh for contacts, including the ship, cranes and inland silos.
+  const harborMesh = far.build(root, false);
   glass.build(root, false, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: .19, depthWrite: false }));
   // Luminous panels complement the sky fill. No per-fragment loop over point lights.
   for (const b of [FACTORY.A, FACTORY.B]) {
@@ -339,4 +340,5 @@ export function addFactory(root: THREE.Group, solids: Batch, items: SceneryItem[
   }
   for (const x of [-85, -65, 50, 70]) for (let i = 0; i < 6; i++) line(x - 2 + i, x < 0 ? -47 : -67, .42, 3.5, yellow, .48);
   stripes.build(root, false).receiveShadow = true;
+  return harborMesh.geometry;
 }

@@ -12,6 +12,7 @@ export type SceneryMaterial =
   | 'brick'
   | 'barn'
   | 'timber'
+  | 'fence'
   | 'hay'
   | 'mill'
   | 'gantry'
@@ -61,6 +62,18 @@ export interface SceneryCyl {
 
 export type SceneryItem = SceneryBox | SceneryCyl;
 
+/** Keep the uninterrupted fence footprint for placing trees, with open gaps for flight. */
+export function fenceParts({ x, y0, z, w, h, d, yaw }: SceneryBox): SceneryBox[] {
+  const parts: SceneryBox[] = [];
+  const n = Math.ceil(w / 3.2);
+  for (let i = 0; i <= n; i++) {
+    const t = (i / n - .5) * w;
+    parts.push(box(x + t * Math.cos(yaw), y0, z - t * Math.sin(yaw), .2, h, .2, yaw, 'timber'));
+  }
+  for (const y of [.43, .88]) parts.push(box(x, y0 + y * h - .07, z, w, .14, d, yaw, 'timber'));
+  return parts;
+}
+
 const box = (x: number, y0: number, z: number, w: number, h: number, d: number, yaw: number, mat: SceneryMaterial): SceneryBox => ({
   kind: 'box', x, y0, z, w, h, d, yaw, mat,
 });
@@ -81,13 +94,13 @@ function meadow(): SceneryItem[] {
       s.push(box(x, 0, -72 + k * 7.2, 0.48, 7, 0.5, 0, 'timber'));
     }
     for (const x of [47, 56, 76, 85]) s.push(box(x, 0, -8 + 2 * k, 0.65, 5, 0.65, 0, 'timber'));
-    s.push(box(66, 5.55, -8 + k * 2.8, 40, 1, 0.13, 0, 'timber'));
+    s.push(box(66, 5.55, -8 + k * 2.8, 40, 1, 0.13, 0, 'fence'));
   }
   for (const x of [38, 44.5, 51, 57.5, 64]) s.push(box(x, 6.4, -72, 0.45, 0.6, 15, 0, 'timber'));
   // Pasture fences with gaps for the track and several haystacks.
   for (const [x, z, w, yaw] of [[-5, -60, 42, 0.8], [16, -11, 28, 0.85], [25, 55, 58, -0.12],
     [25, 16, 32, -0.2], [104, -37, 46, 1.5], [-42, 4, 43, 1.4], [35, -95, 56, 0.14]]) {
-    s.push(box(x, 0, z, w, 1.3, 0.16, yaw, 'timber'));
+    s.push(box(x, 0, z, w, 1.3, 0.16, yaw, 'fence'));
   }
   for (const [x, z] of [[4, -52], [19, -39], [10, 16], [-19, 42], [-11, 43], [41, 24],
     [13, 51], [82, 8], [87, 14], [43, -66], [55, -78], [21, -91], [-38, -27]]) {
@@ -328,8 +341,13 @@ export function addSceneryColliders(collision: CollisionWorld, items: readonly S
   if (rocks) collision.setSurface(rocks);
   for (const it of items) {
     if (it.mat === 'rock') continue; // coarse cross sections are only for wind
-    if (it.kind === 'box') collision.add(boxCollider(new Vector3(it.x, it.y0 + it.h / 2, it.z), new Vector3(it.w / 2, it.h / 2, it.d / 2), it.yaw));
-    else collision.add(cylCollider(it.x, it.z, it.y0, it.y1, it.r));
+    if (it.kind === 'cyl') {
+      collision.add(cylCollider(it.x, it.z, it.y0, it.y1, it.r));
+      continue;
+    }
+    for (const p of it.mat === 'fence' ? fenceParts(it) : [it]) {
+      collision.add(boxCollider(new Vector3(p.x, p.y0 + p.h / 2, p.z), new Vector3(p.w / 2, p.h / 2, p.d / 2), p.yaw));
+    }
   }
   return rocks;
 }

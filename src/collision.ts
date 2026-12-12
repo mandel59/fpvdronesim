@@ -45,7 +45,7 @@ export function sphereCollider(center: Vector3, r: number): SphereCollider {
 
 const CELL_SIZE = 6;
 
-/** Static triangle grid for the canyon. Store index offsets into the actual
+/** Static triangle grid for the canyon or harbor. Store index offsets into the actual
  * render buffers. Only a small area around the drone needs unpacked triangles.
  * The cache is reused by every contact at the 1 kHz physics rate. */
 class SurfaceGrid {
@@ -125,7 +125,7 @@ class SurfaceGrid {
 }
 
 /**
- * Static collision world: level ground or course terrain, primitives and an optional rock surface.
+ * Static collision world: level ground or course terrain, primitives and an optional triangle surface.
  * `query` returns the penetration depth of a sphere and the contact normal.
  */
 export class CollisionWorld {

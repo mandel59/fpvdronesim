@@ -11,6 +11,7 @@ export const GATE_SIZES = [1.5, 1.8, 2.4, 3.0] as const;
 export const CLASSIC_GATE_SIZE = 1.8;
 export const DEFAULT_GATE_SIZE = 2.4;
 export const BAR = 0.12;
+export const BOARD = { size: .76, depth: .08 };
 
 /** Height of the quad's origin when resting on the start pad. */
 const START_HEIGHT = 0.04;
@@ -74,6 +75,8 @@ export function gateToWorld(g: Gate, x: number, y: number, z: number, out = new 
 
 export function addGateColliders(collision: CollisionWorld, gates: Gate[]): void {
   for (const g of gates) {
+    const sign = gateToWorld(g, 0, g.halfH + BAR + BOARD.size / 2, 0);
+    collision.add(boxCollider(sign, new Vector3(BOARD.size / 2, BOARD.size / 2, BOARD.depth / 2), g.yaw));
     for (const p of gateParts(g)) {
       collision.add(boxCollider(gateToWorld(g, p.x, p.y, 0), new Vector3(p.w / 2, p.h / 2, p.d / 2), g.yaw));
     }

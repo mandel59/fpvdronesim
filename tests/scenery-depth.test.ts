@@ -1,10 +1,10 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Box3, Group, InstancedMesh, Mesh, Raycaster, Scene, Vector3 } from 'three';
+import { describe, expect, it } from 'vitest';
+import { Box3, Group, InstancedMesh, Mesh, Raycaster, Vector3 } from 'three';
 import { COURSES } from '../src/courses';
 import { Batch } from '../src/geometry';
-import { DEFAULT_GATE_SIZE } from '../src/track';
+import { BAR, BOARD, gateToWorld } from '../src/track';
 import { WindModel } from '../src/wind';
-import { buildWorld, disposeWorld } from '../src/world';
+import { renderedWorld } from './renderedWorld';
 
 type Face = { points: Vector3[]; bounds: Box3 };
 
@@ -53,25 +53,40 @@ function checkSurfaces(root: Group) {
 }
 
 describe('scenery depth', () => {
-  afterEach(() => vi.unstubAllGlobals());
-
   it.each(COURSES)('has no overlapping coplanar scenery faces in $id', (course) => {
-    // Texture painting needs a 2D context, but the geometry is independent of its pixels.
-    const noop = () => {};
-    const ctx = {
-      scale: noop, translate: noop, rotate: noop, save: noop, restore: noop,
-      beginPath: noop, closePath: noop, moveTo: noop, lineTo: noop, arc: noop,
-      fill: noop, stroke: noop, fillRect: noop, fillText: noop,
-    };
-    vi.stubGlobal('document', { createElement: () => ({ getContext: () => ctx }) });
-    const scene = new Scene();
-    const world = buildWorld(scene, course, DEFAULT_GATE_SIZE);
+    const world = renderedWorld(course);
     const wind = new WindModel();
     for (const sock of world.windsocks) sock.update(wind, 0);
-    try {
-      checkSurfaces(world.root);
-    } finally {
-      disposeWorld(scene, world);
+    checkSurfaces(world.root);
+  });
+
+  it.each(COURSES)('matches the visible obstacles and gaps in $id', (course) => {
+    const { collision, gates, root } = renderedWorld(course);
+    root.updateMatrixWorld(true);
+    function check(point: Vector3, direction: Vector3, solid: boolean) {
+      collision.broadphase(point, 3);
+      const ray = new Raycaster(point.clone().addScaledVector(direction, .45), direction.clone().negate(), 0, .9);
+      expect(ray.intersectObject(root).length > 0, 'mesh at ' + point.toArray()).toBe(solid);
+      expect(collision.query(point, .08, new Vector3()) > 0, 'collision at ' + point.toArray()).toBe(solid);
+    }
+    for (const g of gates) {
+      const n = new Vector3(g.sin, 0, g.cos);
+      check(gateToWorld(g, 0, g.halfH + BAR + BOARD.size / 2, BOARD.depth / 2), n, true);
+      check(g.center, n, false);
+    }
+    if (course.id === 'meadow') {
+      const n = new Vector3(Math.sin(.8), 0, Math.cos(.8));
+      const fence = (y: number) => new Vector3(-5 + 1.5 * n.z, y, -60 - 1.5 * n.x);
+      check(fence(.3), n, false);
+      check(fence(.559), n, true);
+      check(fence(.852), n, false);
+      check(new Vector3(-5, .3, -60), n, true);
+    }
+    if (course.id === 'factory') {
+      const n = new Vector3(0, 0, 1);
+      check(new Vector3(-135, 6, -172 + 6.8), n, true);
+      check(new Vector3(-141, 6, -191 + 2.6), n, true);
+      check(new Vector3(92, 6, -100 + 2.6), n, true);
     }
   });
 

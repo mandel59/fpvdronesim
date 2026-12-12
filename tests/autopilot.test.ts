@@ -12,6 +12,7 @@ import { addSceneryColliders, indoorZones, sceneryItems } from '../src/scenery';
 import { configureWind, solveWindGrid, WindModel } from '../src/wind';
 import { seededRng } from '../src/rng';
 import type { Course } from '../src/courses';
+import { renderedWorld } from './renderedWorld';
 
 // every demo test flies in the course's own wind, with the wind field around the buildings
 const grids = new Map(COURSES.map((c) => [c.id, solveWindGrid(c, c.wind.from)]));
@@ -225,11 +226,7 @@ describe('autopilot demo', () => {
 
   it.each(PRESETS.flatMap((p) => COURSES.map((c) => [p.id, c.id, p, c] as const)))('laps at the camera-matched demo speed (%s airframe, %s)', (_id, _cid, preset, course) => {
     const v = preset.values;
-    const gates = buildGates(course);
-    const start = courseStart(course);
-    const world = new CollisionWorld();
-    addGateColliders(world, gates);
-    addSceneryColliders(world, sceneryItems(course));
+    const { gates, start, collision: world } = renderedWorld(course);
     const quad = new Quad({ turbulence: 0.5, battery: true, crash: true, crashSpeed: 9, twr: v.twr, mass: v.mass, dragScale: v.dragScale, motorTau: v.motorTau, elevation: course.elevation, groundCover: course.surface });
     quad.wind = courseWind(course);
     quad.random = seededRng(2);
