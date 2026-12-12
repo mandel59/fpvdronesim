@@ -7,6 +7,7 @@ import { MotorAudio } from './audio';
 import { DemoMode } from './demo';
 import { createDroneModel } from './droneModel';
 import { fmtTime, Hud } from './hud';
+import { createLayer, GOGGLES_ASPECT, HEADSET_NAMES, Headset } from './headset';
 import { InputManager } from './input';
 import { keycap } from './uiElements';
 import { PauseMenu } from './pause';
@@ -98,6 +99,8 @@ const input = new InputManager(settings);
 const race = new RaceTracker(world.gates);
 race.best = bestLaps.get(recordKey(course, world.gateSize));
 const hud = new Hud(document.getElementById('hud') as HTMLCanvasElement);
+let headset: Headset | null = null;
+let hudTime = -Infinity;
 const audio = new MotorAudio();
 const camPos = new THREE.Vector3();
 /** per-motor speed for the motor sound (filled each frame) */
@@ -164,8 +167,10 @@ function applySettings(): void {
 function onResize(): void {
   renderDirty = true;
   const w = window.innerWidth, h = window.innerHeight;
-  renderer.setSize(w, h);
-  const aspect = w / h;
+  if (!headset) renderer.setSize(w, h);
+  hud.resize(!!headset);
+  hudTime = -Infinity;
+  const aspect = headset ? GOGGLES_ASPECT : w / h;
   const hfov = THREE.MathUtils.degToRad(settings.quad.fov);
   // electronic stabilization crops the image: the visible field of view shrinks
   const half = Math.tan(hfov / 2) * stabFovScale(settings.video.stabilizer);
@@ -261,6 +266,88 @@ const pause = new PauseMenu(input, ui.bestLap, (id) => {
 });
 input.pauseMenu = pause;
 
+// Keep a status and exit control on the PC even while SteamVR covers the view.
+const xrStatus = document.createElement('div');
+xrStatus.id = 'xr-status';
+const xrLabel = document.createElement('strong');
+const xrProgress = document.createElement('small');
+let nextStatus = 0;
+const xrExit = document.createElement('button');
+xrExit.textContent = 'VR を終了';
+xrExit.onclick = exitHeadset;
+xrStatus.append(xrLabel, xrProgress, xrExit);
+
+function exitHeadset(): void {
+  void headset?.session.end().catch(() => showFlash('ヘッドセット側で VR を終了してください'));
+}
+
+function switchHeadset(): void {
+  if (!headset) return;
+  headset.switchMode();
+  xrLabel.textContent = HEADSET_NAMES[headset.mode];
+  showFlash(xrLabel.textContent);
+  hudTime = -Infinity;
+  renderDirty = true;
+}
+
+function pauseHeadset(): void {
+  wasRunning = false;
+  if (!lostDevice && !pause.open) pause.show(course);
+}
+
+ui.onStartHeadset = async mode => {
+  if (tutorial.active) return '設定を閉じ、T キーでチュートリアルを終了してから開始してください。';
+  if (lostDevice) return 'コントローラーの接続を確認し、飛行を再開してから開始してください。';
+  let session: XRSession | undefined;
+  try {
+    // Keep requestSession in the trusted button event, before any awaits.
+    session = await navigator.xr!.requestSession('immersive-vr');
+    const space = await session.requestReferenceSpace('local');
+    const layer = await createLayer(session, renderer.getContext(), fpvCam);
+    if (!ui.open || lostDevice) {
+      await session.end();
+      return '';
+    }
+    headset = new Headset(renderer, scene, hud.canvas, mode, session, space, layer);
+    session.addEventListener('end', restoreDesktop, { once: true });
+    renderer.setAnimationLoop(null);
+    session.requestAnimationFrame(frame);
+    ui.toggle(false);
+    xrLabel.textContent = HEADSET_NAMES[mode];
+    xrProgress.textContent = '最初の映像を待っています…';
+    nextStatus = 0;
+    document.body.append(xrStatus);
+    pause.setExtraActions([['表示切替', switchHeadset], ['VR 終了', exitHeadset]]);
+    pauseHeadset();
+    session.addEventListener('visibilitychange', () => {
+      if (session?.visibilityState !== 'visible') pauseHeadset();
+    });
+    space.addEventListener('reset', () => headset?.rig.recenter());
+    frames.reset();
+    onResize();
+    return '';
+  } catch (error) {
+    await session?.end().catch(() => {});
+    console.warn('WebXR startup failed', error);
+    if (error instanceof DOMException && (error.name === 'SecurityError' || error.name === 'NotAllowedError')) {
+      return 'PC で開始ボタンをクリックし、ブラウザーの VR 利用を許可してください。';
+    }
+    return 'VR を開始できません。ヘッドセットの接続と OpenXR ランタイムを確認して、もう一度お試しください。';
+  }
+};
+
+function restoreDesktop(): void {
+  headset?.dispose();
+  headset = null;
+  xrStatus.remove();
+  pause.close();
+  pause.setExtraActions([]);
+  if (!ui.open) pauseHeadset();
+  frames.reset();
+  onResize();
+  renderer.setAnimationLoop(frame);
+}
+
 ui.onStartTutorial = (course) => {
   ui.toggle(false);
   startTutorial(course);
@@ -270,7 +357,8 @@ ui.onStartDemo = () => {
   startDemo();
 };
 
-input.flightEnabled = () => !pause.open && !lostDevice && !ui.open && !tutorial.offering && !document.hidden;
+input.flightEnabled = () => !pause.open && !lostDevice && !ui.open && !tutorial.offering &&
+  (headset ? headset.session.visibilityState === 'visible' : !document.hidden);
 input.onDeviceLost = (name) => {
   if (tutorial.offering) return;
   pause.close();
@@ -278,6 +366,15 @@ input.onDeviceLost = (name) => {
 };
 input.onAction = (a) => {
   if (lostDevice && a !== 'menu' && a !== 'pause') return;
+  if (headset) {
+    if (a === 'menu') return exitHeadset();
+    if (a === 'view') return switchHeadset();
+    if (a === 'tutorial') return showFlash('チュートリアルは VR 終了後に利用できます');
+    if (a === 'next' && headset.mode === 'stereo') {
+      headset.rig.recenter();
+      return showFlash('正面を合わせました');
+    }
+  }
   if (!ui.open && tutorial.handleAction(a)) return;
   if (a === 'menu') {
     ui.toggle();
@@ -450,7 +547,9 @@ let lastView: ViewMode | '' = '';
  */
 function keepCameraOutside(cam: THREE.PerspectiveCamera): void {
   const tv = Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2);
-  const clearance = cam.near * Math.sqrt(1 + tv * tv * (1 + cam.aspect * cam.aspect)) + 0.002;
+  // Allow room for a displaced eye as well as the near plane when looking sideways.
+  const clearance = headset?.mode === 'stereo' ? .085 :
+    cam.near * Math.sqrt(1 + tv * tv * (1 + cam.aspect * cam.aspect)) + 0.002;
   for (let i = 0; i < 3; i++) {
     const depth = world.collision.query(cam.position, clearance, _camN);
     if (depth <= 0) break;
@@ -458,8 +557,8 @@ function keepCameraOutside(cam: THREE.PerspectiveCamera): void {
   }
 }
 
-function updateCameras(dt: number): THREE.Camera {
-  const view = settings.sim.view;
+function updateCameras(dt: number): THREE.PerspectiveCamera {
+  const view = headset ? 'fpv' : settings.sim.view;
   const prevView = lastView;
   lastView = view;
   model.group.visible = view !== 'fpv';
@@ -585,7 +684,7 @@ function measureHover(dt: number): void {
 }
 ui.hoverMeasurement = () => (isFinite(hover.value) ? { mixer: hover.value, live: hover.stable > 2 } : null);
 
-function renderFlight(dt: number): void {
+function prepareFlight(dt: number): THREE.PerspectiveCamera {
   droneRoot.position.copy(quad.pos);
   droneRoot.quaternion.copy(quad.q);
   model.props.forEach((p, i) => {
@@ -602,8 +701,8 @@ function renderFlight(dt: number): void {
   cam.getWorldPosition(camPos);
   updateWorld(world, camPos, simTime, model.group.visible);
   for (const sock of world.windsocks) sock.update(wind, dt);
-  renderer.render(scene, cam);
   renderDirty = false;
+  return cam;
 }
 
 let last = performance.now();
@@ -613,8 +712,18 @@ document.addEventListener('visibilitychange', () => {
   wasRunning = false;
   renderDirty = true;
 });
-function frame(now: number): void {
-  requestAnimationFrame(frame);
+function frame(now: number, xrFrame?: XRFrame): void {
+  let pose: XRViewerPose | null = null;
+  if (xrFrame) {
+    if (!headset) return;
+    headset.session.requestAnimationFrame(frame);
+    pose = xrFrame.getViewerPose(headset.space) ?? null;
+    if (!pose?.views.length) {
+      xrProgress.textContent = 'ヘッドセットの位置を待っています…';
+      pauseHeadset();
+      return;
+    }
+  }
   const rawDt = (now - last) / 1000;
   last = now;
   const dt = wasRunning ? flightDelta(rawDt) : 0;
@@ -638,7 +747,7 @@ function frame(now: number): void {
       fps += (1 / rawDt - fps) * 0.05;
       const ratio = renderer.getPixelRatio();
       const next = frames.sample(rawDt, ratio, resolutionLimit, adaptive);
-      if (next !== ratio) renderer.setPixelRatio(next);
+      if (!headset && next !== ratio) renderer.setPixelRatio(next);
     }
     stepPhysics(dt);
     if (quad.armed) flightTime += dt;
@@ -648,13 +757,19 @@ function frame(now: number): void {
   }
   tutorial.update(dt, running);
 
-  // Keep polling controllers and drawing HUD alerts while reusing the paused 3D image.
-  if (running || renderDirty || lastView !== settings.sim.view) renderFlight(running ? dt : 0);
-  updateHint();
+  // Only the tracked view changes during an immersive pause.
+  const view = headset ? 'fpv' : settings.sim.view;
+  const changed = running || renderDirty || lastView !== view;
+  let cam = view === 'fpv' ? fpvCam : extCam;
+  if (changed) cam = prepareFlight(running ? dt : 0);
+  if (!headset) {
+    if (changed) renderer.render(scene, cam);
+    updateHint();
+  }
   wasRunning = running;
 
   // sound
-  const fpv = settings.sim.view === 'fpv';
+  const fpv = view === 'fpv';
   const dist = fpv ? 0 : camPos.distanceTo(quad.pos);
   const radial = dist > 0.01 ? tmp.subVectors(quad.pos, camPos).dot(quad.vel) / dist : 0;
   for (let i = 0; i < 4; i++) motorRpm[i] = quad.motorRpm(i);
@@ -672,11 +787,32 @@ function frame(now: number): void {
     quad.lastImpact = 0;
   }
 
-  if (pause.open) return; // keep the OSD as it was when the pilot paused
+  if (headset && pose) {
+    const guide = headset.prepare(fpvCam, pose);
+    // The telemetry texture need not be repainted and uploaded at headset rate.
+    const refresh = now - hudTime >= 1000 / 36 - 1;
+    if (refresh) {
+      drawHud(guide, needThrottleDown);
+      if (pause.open) {
+        const shortcut = headset.mode === 'stereo' ? `　 飛行中 ${control('next', 'Enter')} 正面合わせ` : '';
+        hud.drawPause(pause.display(), HEADSET_NAMES[headset.mode], shortcut);
+      }
+      hudTime = now;
+    }
+    headset.render(fpvCam, changed, refresh);
+    if (now >= nextStatus) {
+      const layer = headset.session.renderState.baseLayer;
+      xrProgress.textContent = `描画中　${layer?.framebufferWidth} × ${layer?.framebufferHeight}　${pause.open ? '一時停止' : Math.round(fps) + ' fps'}`;
+      nextStatus = now + 500;
+    }
+  } else if (!pause.open || changed) drawHud(cam, needThrottleDown);
+}
+
+function drawHud(guide: THREE.PerspectiveCamera, needThrottleDown: boolean): void {
   const b = quad.battery;
   // craft attitude for the OSD horizon (body: -Z forward, +X right)
   _euler.setFromQuaternion(quad.q, 'YXZ');
-  const fpvView = settings.sim.view === 'fpv';
+  const fpvView = !!headset || settings.sim.view === 'fpv';
   hud.draw({
     horizon: fpvView && settings.osd.horizon ? { roll: -_euler.z, pitch: _euler.x } : null,
     sidebars: fpvView && settings.osd.sidebars,
@@ -688,7 +824,7 @@ function frame(now: number): void {
         ? `${control('turtle', 'F')} でタートルモード ・ ${control('reset', 'R')} でリセット`
         : '',
     turtle: turtleOn ? `スティックを起こしたい方向へ倒す ・ ${control('turtle', 'F')} で終了` : '',
-    view: settings.sim.view.toUpperCase(),
+    view: headset ? (headset.mode === 'stereo' ? 'VR' : 'FPV') : settings.sim.view.toUpperCase(),
     armed: quad.armed,
     crashed: quad.crashed,
     needThrottleDown,
@@ -713,7 +849,7 @@ function frame(now: number): void {
     bestLap: race.best,
     laps: race.laps.length,
     nextGate: race.next,
-    gateDirection: settings.sim.gateGuide ? gateDirection(world.gates[race.next], fpv ? fpvCam : extCam) : null,
+    gateDirection: settings.sim.gateGuide ? gateDirection(world.gates[race.next], guide) : null,
     gateCount: world.gates.length,
     raceStarted: race.started,
     flash,
@@ -730,4 +866,4 @@ applySettings();
 resetDrone();
 tutorial.offerIfFirstVisit();
 if (import.meta.env.DEV) Object.assign(window, { __sim: { quad, settings, race, fpvCam, world, scene, model, audio, tutorial, demo, input, ui, renderer, wind } });
-requestAnimationFrame(frame);
+renderer.setAnimationLoop(frame);

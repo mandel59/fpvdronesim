@@ -1,3 +1,5 @@
+import type { PauseDisplay } from './pause';
+
 export interface HudInfo {
   mode: string;
   view: string;
@@ -70,17 +72,59 @@ export class Hud {
   private ctx: CanvasRenderingContext2D;
   private scale = 1;
 
-  constructor(private canvas: HTMLCanvasElement) {
+  constructor(readonly canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d')!;
     this.resize();
-    window.addEventListener('resize', () => this.resize());
   }
 
-  resize(): void {
+  resize(immersive = false): void {
+    if (immersive) {
+      // A fixed texture independent of the monitor's shape and pixel density.
+      this.canvas.width = 1280;
+      this.canvas.height = 720;
+      this.scale = 1.25;
+      return;
+    }
     const dpr = window.devicePixelRatio || 1;
     this.canvas.width = Math.round(window.innerWidth * dpr);
     this.canvas.height = Math.round(window.innerHeight * dpr);
     this.scale = dpr * Math.max(0.7, Math.min(1.6, window.innerHeight / 800));
+  }
+
+  /** The headset texture is always 1280 × 720. Leave the flight line clear
+   * until the pilot explicitly opens the course picker. */
+  drawPause(menu: PauseDisplay, mode: string, shortcut: string): void {
+    const g = this.ctx;
+    const { picking, labels, selected, hints } = menu;
+    const panel = (x: number, y: number, w: number, h: number, color: string) => {
+      g.fillStyle = color;
+      g.beginPath();
+      g.roundRect(x, y, w, h, 12);
+      g.fill();
+    };
+    g.save();
+    const top = picking ? 150 : 454;
+    const width = picking ? 520 : 904;
+    const height = 114 + (picking ? labels.length : 1) * 54;
+    const left = 640 - width / 2;
+    panel(left, top, width, height, 'rgba(9,20,34,.94)');
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.font = 'bold 26px system-ui';
+    g.fillStyle = '#f2f7fd';
+    g.fillText(picking ? 'コース選択' : `一時停止　·　${mode}`, 640, top + 31);
+    const w = (width - 36) / (picking ? 1 : labels.length);
+    labels.forEach((label, i) => {
+      const x = left + 18 + (picking ? 0 : i * w);
+      const y = top + 58 + (picking ? i * 54 : 0);
+      panel(x + 4, y, w - 8, 46, i === selected ? '#74e2f2' : '#203249');
+      g.fillStyle = i === selected ? '#062332' : '#f2f7fd';
+      g.fillText(label, x + w / 2, y + 22, w - 24);
+    });
+    g.font = '22px system-ui';
+    g.fillStyle = '#c9d8e9';
+    g.fillText(picking ? hints : hints + shortcut, 640, top + height - 30, width - 42);
+    g.restore();
   }
 
   private text(s: string, x: number, y: number, align: CanvasTextAlign = 'left', size = 20, color = '#fff'): void {

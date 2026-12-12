@@ -110,6 +110,21 @@ button kbd { margin-right: 7px; }
 #hint { pointer-events: none; }
 #hint span { display: flex; align-items: center; gap: 5px; }
 #hint kbd { color: var(--accent); }
+body:has(#xr-status) :is(#hud, #hint, #vignette, #app) { visibility: hidden; }
+#xr-status {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 18px;
+  font-size: 22px;
+  color: var(--accent);
+  pointer-events: none;
+}
+#xr-status button { pointer-events: auto; }
+.headset-modes button { flex: 1 1 170px; min-height: 38px; }
 @media (max-width: 1230px) { #hint span:nth-child(n+8) { display: none; } }
 @media (max-width: 910px) { #hint span:nth-child(n+6) { display: none; } }
 @media (max-width: 745px) { #hint span:nth-child(n+4) { display: none; } }

@@ -4,9 +4,17 @@ import { icon } from './uiElements';
 import { pauseBindings, type InputManager, type PauseCommand, type PauseControls } from './input';
 import { STD_BUTTON_NAMES } from './settings';
 
+export interface PauseDisplay {
+  picking: boolean;
+  labels: string[];
+  selected: number;
+  hints: string;
+}
+
 export class PauseMenu implements PauseControls {
   private bar = document.querySelector<HTMLElement>('#pause-bar')!;
-  private actions = this.bar.querySelectorAll('button');
+  private actions = [...this.bar.querySelectorAll('button')];
+  private extra: (() => void)[] = [];
   private dialog = document.querySelector<HTMLDialogElement>('#course-picker')!;
   private preview = new CoursePreview();
   private courses = COURSES.map(c => {
@@ -30,17 +38,8 @@ export class PauseMenu implements PauseControls {
     this.preview.element.setAttribute('aria-live', 'polite');
     this.dialog.querySelector('.pause-body')!.append(this.preview.element);
     this.dialog.querySelector('#pause-choices')!.append(...this.courses);
-    for (const list of [this.actions, this.courses]) {
-      list.forEach((button, i) => {
-        button.onpointermove = e => {
-          if (e.pointerType === 'mouse' && i !== this.index) this.highlight(i);
-        };
-        button.onclick = () => {
-          this.index = i;
-          this.command('select');
-        };
-      });
-    }
+    this.actions.forEach((b, i) => this.bind(b, i));
+    this.courses.forEach((b, i) => this.bind(b, i));
     this.dialog.querySelector('#pause-back')!.addEventListener('click', () => this.command('back'));
     this.dialog.addEventListener('cancel', e => {
       e.preventDefault();
@@ -49,6 +48,42 @@ export class PauseMenu implements PauseControls {
   }
 
   get open(): boolean { return !this.bar.hidden; }
+
+  private bind(button: HTMLButtonElement, i: number): void {
+    button.onpointermove = e => {
+      if (e.pointerType === 'mouse' && i !== this.index) this.highlight(i);
+    };
+    button.onclick = () => {
+      this.index = i;
+      this.command('select');
+    };
+  }
+
+  /** Session-only commands share the existing keyboard and pad navigation. */
+  setExtraActions(items: [string, () => void][]): void {
+    for (const b of this.actions.splice(this.actions.length - this.extra.length)) b.remove();
+    this.extra = items.map(([label, run]) => {
+      const button = document.createElement('button');
+      button.textContent = label;
+      this.bind(button, this.actions.length);
+      this.actions.push(button);
+      this.bar.querySelector('#pause-actions')!.append(button);
+      return run;
+    });
+  }
+
+  /** Mirror the same selection in the headset, where DOM dialogs are invisible. */
+  display(): PauseDisplay {
+    const picking = this.dialog.open;
+    const move = picking ? this.dialog.querySelector('#pause-move') : this.bar.querySelector('#pause-direction');
+    const select = this.bar.querySelector('.pause-select')!;
+    const back = this.dialog.querySelector('#pause-back kbd')!;
+    return {
+      picking, selected: this.index,
+      labels: picking ? COURSES.map(c => c.name + (c === this.current ? '  • 現在' : '')) : this.actions.map(b => b.textContent!),
+      hints: `${move!.textContent} 移動　 ${select.textContent} 決定` + (picking ? `　 ${back.textContent} 戻る` : ''),
+    };
+  }
 
   show(course: Course): void {
     this.current = course;
@@ -87,6 +122,7 @@ export class PauseMenu implements PauseControls {
           this.close();
           if (course.id !== this.current.id) this.changeCourse(course.id);
         } else if (this.index === 0) this.close();
+        else if (this.index > 1) this.extra[this.index - 2]();
         else {
           const current = COURSES.indexOf(this.current);
           this.courses.forEach((b, i) => b.querySelector('small')!.hidden = i !== current);

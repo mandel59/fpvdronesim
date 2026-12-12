@@ -2,6 +2,7 @@ import { COURSES, courseById, DEFAULT_COURSE_ID } from './courses';
 import { CoursePreview } from './coursePreview';
 import { icon, keycap, type IconName } from './uiElements';
 import { SettingsNavigation } from './settingsNavigation';
+import { HEADSET_NAMES, type HeadsetMode } from './headset';
 import { compassName } from './wind';
 import { storage } from './storage';
 import { GATE_SIZES } from './track';
@@ -196,6 +197,7 @@ export class SettingsUI {
   /** the course was changed (the app rebuilds the world in place) */
   onCourseChange: (id: string) => void = () => {};
   onStartDemo: () => void = () => {};
+  onStartHeadset!: (mode: HeadsetMode) => Promise<string>;
   frameInfo = () => '';
   flightMode = () => this.s.sim.mode;
   setFlightMode = (mode: FlightMode) => { this.s.sim.mode = mode; };
@@ -1118,6 +1120,24 @@ export class SettingsUI {
     const v = this.s.video;
     const gr = this.s.graphics;
     const stats = el('p', { className: 'hint' });
+    const status = el('p', { className: 'hint warn', role: 'status' });
+    const modes = (['goggles', 'stereo'] as const).map(mode => {
+      const b = this.button(HEADSET_NAMES[mode] + ' を開始', async () => {
+        modes.forEach(x => x.disabled = true);
+        status.textContent = 'ヘッドセットに接続しています…';
+        try {
+          status.textContent = await this.onStartHeadset(mode);
+        } finally {
+          modes.forEach(x => x.disabled = false);
+        }
+      });
+      return b;
+    });
+    if (!window.isSecureContext || !navigator.xr) {
+      modes.forEach(x => x.disabled = true);
+      status.textContent = !window.isSecureContext ? 'HTTPS または localhost で開いてください。'
+        : 'このブラウザーでは WebXR を利用できません。PC では Chrome または Edge をお試しください。';
+    }
     this.live.push(() => {
       if (stats.parentElement?.classList.contains('hidden')) return;
       const text = this.frameInfo();
@@ -1125,6 +1145,10 @@ export class SettingsUI {
     });
     return el('div', {}, [
       this.select('視点', [['fpv', 'FPV'], ['chase', '追従'], ['los', '目視 (LOS)']], () => m.view, (x) => (m.view = x), () => this.D.sim.view),
+      el('h3', { textContent: 'ヘッドセット（WebXR）' }),
+      el('div', { className: 'row headset-modes' }, modes),
+      el('p', { className: 'hint', textContent: 'FPV ゴーグルは機体の映像を正面に固定します。立体視 VR では頭を回して周囲を見渡せます。どちらも一時停止から始まり、飛行中は C で切り替えられます。' }),
+      status,
       el('h3', { textContent: 'FPV カメラ' }),
       this.slider('視野角 (水平)', 60, 150, 1, () => q.fov, (x) => (q.fov = x), (x) => `${x}°`, () => this.D.quad.fov),
       this.select<StabMode>(
