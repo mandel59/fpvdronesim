@@ -168,7 +168,7 @@ body:has(#menu:not(.hidden), #welcome:not(.hidden)) :is(#hud, #tutorial, #hint) 
 .footer .primary { padding-inline: 16px; }
 
 /* Keep the navigation, page and footer independent of each other's scrolling. */
-#menu .panel {
+#menu > .settings-panel {
   width: min(966px, 96vw);
   height: min(812px, 94dvh);
   display: grid;
@@ -198,6 +198,21 @@ body:has(#menu:not(.hidden), #welcome:not(.hidden)) :is(#hud, #tutorial, #hint) 
   background: transparent;
 }
 .tabs button:focus-visible { outline-offset: -2px; }
+#menu.navigating :focus {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+  scroll-margin: 9px;
+}
+#menu.navigating .tabs button:focus { outline: 2px solid var(--ink); outline-offset: -5px; }
+.settings-keys { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 14px; }
+.settings-keys span { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
+.settings-keys kbd { color: var(--accent); }
+.reset-confirm { width: min(460px, 94vw); }
+.reset-confirm .panel-title { font-size: 17px; border: none; }
+.reset-confirm button:last-child { color: var(--gold); }
+.settings-prompt { color: var(--gold); }
+.settings-prompt:empty,
+#menu .footer:has(.warn:not(.hidden), .settings-prompt:not(:empty)) .settings-keys { display: none; }
 .tabbody {
   min-height: 0;
   padding: 12px 14px 18px var(--space);
@@ -277,8 +292,6 @@ button.reset {
 }
 .status { border-left: 3px solid var(--accent); }
 .licenses {
-  max-height: 320px;
-  overflow-y: auto;
   font-size: 12px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -329,6 +342,17 @@ table.map button { white-space: nowrap; }
   background: var(--inset);
 }
 canvas.curveedit { cursor: ns-resize; touch-action: none; }
+.curve-points:not([hidden]) {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+  margin-block: 10px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+}
+.curve-points input { display: block; width: 100%; margin: 6px 0; }
+.curve-points output { color: var(--accent); font-variant-numeric: tabular-nums; }
 .pair { display: flex; gap: 12px; flex-wrap: wrap; }
 .pair > .col { flex: 1 1 310px; min-width: 0; }
 .pair .row { flex-wrap: nowrap; gap: 6px; }
@@ -379,7 +403,7 @@ canvas.curveedit { cursor: ns-resize; touch-action: none; }
   border-radius: var(--radius);
 }
 @media (max-width: 875px), (max-height: 540px) {
-  #menu .panel { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr auto; }
+  #menu > .settings-panel { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto 1fr auto; }
   .tabs {
     flex-direction: row;
     border: none;
@@ -395,6 +419,7 @@ canvas.curveedit { cursor: ns-resize; touch-action: none; }
   .tabs { flex-wrap: wrap; }
 }
 @media (max-width: 610px) {
+  .settings-keys { order: 1; width: 100%; font-size: 12px; gap: 4px 8px; }
   .row label { width: 132px; font-size: 13px; }
   .row:has(input[type="range"]) label { width: 100%; }
   .tabs .icon { display: none; }

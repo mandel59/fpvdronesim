@@ -28,7 +28,6 @@ const KEY_ACTIONS: Record<string, Action> = {
   KeyM: 'mode',
   KeyC: 'view',
   Escape: 'menu',
-  Tab: 'menu',
   KeyP: 'pause',
   KeyN: 'mute',
   Enter: 'next',
@@ -74,9 +73,8 @@ export class InputManager {
   onAction: (a: Action) => void = () => {};
   onDeviceLost: (name: string) => void = () => {};
   pauseMenu?: PauseControls;
+  settingsMenu?: { readonly open: boolean; keydown(e: KeyboardEvent): void };
   flightEnabled = () => true;
-  /** Set while the settings UI is detecting a button, so presses are not treated as actions. */
-  suppressButtons = false;
 
   private keys = new Set<string>();
   private kb: Sticks = { throttle: 0, yaw: 0, pitch: 0, roll: 0 };
@@ -86,6 +84,10 @@ export class InputManager {
 
   constructor(private settings: Settings) {
     window.addEventListener('keydown', (e) => {
+      if (this.settingsMenu?.open) {
+        this.settingsMenu.keydown(e);
+        return;
+      }
       if (this.pauseMenu?.open) {
         const command = e.code === 'Tab' ? (e.shiftKey ? 'up' : 'down') : PAUSE_KEYS[e.code];
         if (command) {
@@ -101,7 +103,7 @@ export class InputManager {
         target.blur();
         if (e.code === 'Enter') return;
       }
-      if (FLIGHT_KEYS.has(e.code) || e.code === 'Tab') e.preventDefault();
+      if (FLIGHT_KEYS.has(e.code)) e.preventDefault();
       if (!e.repeat && KEY_ACTIONS[e.code]) this.onAction(KEY_ACTIONS[e.code]);
       if (FLIGHT_KEYS.has(e.code) && !e.repeat && this.flightEnabled()) this.keys.add(e.code);
     });
@@ -231,9 +233,12 @@ export class InputManager {
       for (const ch of CHANNELS) this.sticks[ch] = this.txValue(p, ch, this.channelValue(pad, ch));
       const btn = pad.buttons.map((b) => b.pressed);
       if (changed) this.menuAxisReady.fill(false);
-      if (!changed && !this.suppressButtons) {
-        const pause = p.buttons.pause;
+      // Keep sampling sticks and button edges during setup. Settings uses
+      // the raw buttons independently, including during binding detection.
+      if (!changed && !this.settingsMenu?.open) {
+        const { pause, menu } = p.buttons;
         if (this.pauseMenu?.open) this.navigatePause(pad, p, btn);
+        else if (btn[menu] && !this.prevButtons[menu]) this.onAction('menu');
         else if (btn[pause] && !this.prevButtons[pause]) this.onAction('pause');
         else {
           for (const a of BUTTON_ACTIONS) {

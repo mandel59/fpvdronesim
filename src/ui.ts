@@ -1,6 +1,7 @@
 import { COURSES, courseById, DEFAULT_COURSE_ID } from './courses';
 import { CoursePreview } from './coursePreview';
 import { icon, keycap, type IconName } from './uiElements';
+import { SettingsNavigation } from './settingsNavigation';
 import { compassName } from './wind';
 import { storage } from './storage';
 import { GATE_SIZES } from './track';
@@ -202,6 +203,7 @@ interface Detect {
 
 export class SettingsUI {
   root: HTMLElement;
+  private navigation: SettingsNavigation;
   open = false;
   onStartTutorial: (course?: 'angle' | 'acro') => void = () => {};
   /** the course was changed (the app rebuilds the world in place) */
@@ -228,9 +230,11 @@ export class SettingsUI {
   private lastPadId = '';
 
   constructor(private s: Settings, private input: InputManager, private onChange: () => void) {
-    this.root = el('div', { id: 'menu', className: 'hidden' });
+    this.root = el('div', { id: 'menu', className: 'hidden', role: 'dialog', ariaLabel: '設定', ariaModal: 'true' });
     document.body.append(this.root);
     this.build();
+    this.navigation = new SettingsNavigation(this.root, () => this.toggle(false));
+    this.input.settingsMenu = this.navigation;
     window.addEventListener('gamepadconnected', () => this.refreshPads());
     window.addEventListener('gamepaddisconnected', () => {
       this.refreshPads();
@@ -240,14 +244,15 @@ export class SettingsUI {
 
   toggle(force?: boolean): void {
     this.open = force ?? !this.open;
+    if (!this.open) this.navigation.stop();
     this.root.classList.toggle('hidden', !this.open);
     if (this.open) {
       this.refreshPads();
       this.refreshAll();
+      this.navigation.start();
     } else {
       this.detect = null;
       this.cancelCalibration();
-      this.input.suppressButtons = false;
     }
   }
 
@@ -277,6 +282,7 @@ export class SettingsUI {
     });
     this.live.push(() => {
       const same = get() === def();
+      if (same && document.activeElement === b) this.navigation.move(-1);
       b.disabled = same;
       b.title = same ? `${label}: 初期値です` : `${label} を初期値（${fmt(def())}）に戻す`;
     });
@@ -370,7 +376,10 @@ export class SettingsUI {
     const body = el('div', { className: 'tabbody' });
     tabs.forEach(([name, glyph, page], i) => {
       const b = this.button(name, () => {
-        bar.querySelectorAll('button').forEach(x => x.ariaPressed = String(x === b));
+        bar.querySelectorAll('button').forEach(x => {
+          x.ariaPressed = String(x === b);
+          x.tabIndex = x === b ? 0 : -1;
+        });
         body.querySelectorAll('.page').forEach((p) => p.classList.add('hidden'));
         page.classList.remove('hidden');
         body.scrollTop = 0;
@@ -379,6 +388,7 @@ export class SettingsUI {
       });
       b.prepend(icon(glyph));
       b.ariaPressed = String(i === 0);
+      b.tabIndex = i === 0 ? 0 : -1;
       if (i !== 0) page.classList.add('hidden');
       page.classList.add('page');
       bar.append(b);
@@ -389,8 +399,7 @@ export class SettingsUI {
     const close = this.button('閉じる', () => this.toggle(false), 'primary');
     close.prepend(keycap('Esc'));
     const footer = el('div', { className: 'footer' }, [
-      this.button('すべて初期化', () => {
-        if (!confirm('すべての設定を初期値に戻しますか？')) return;
+      this.button('すべて初期化', () => this.navigation.confirmReset(() => {
         const courseBefore = this.s.courseId;
         // in place: controls keep references to nested objects (rates, fc, quad, ...)
         replaceInPlace(this.s as unknown as Record<string, unknown>, defaultSettings() as unknown as Record<string, unknown>);
@@ -401,12 +410,12 @@ export class SettingsUI {
         }
         this.refreshAll();
         this.changed();
-      }),
+      })),
       storageWarning,
       close,
     ]);
     const title = el('h1', { className: 'panel-title' }, [icon('settings'), '設定']);
-    const panel = el('div', { className: 'panel' }, [title, bar, body, footer]);
+    const panel = el('div', { className: 'panel settings-panel' }, [title, bar, body, footer]);
     this.root.append(panel);
   }
 
@@ -473,13 +482,13 @@ export class SettingsUI {
     const table = el('table', { className: 'map' });
     table.append(el('tr', {}, ['チャンネル', '軸', '反転', '', '出力'].map((t) => el('th', { textContent: t }))));
     for (const ch of CHANNELS) {
-      const axisSel = el('select');
+      const axisSel = el('select', { ariaLabel: CH_LABEL[ch] + 'の軸' });
       for (let i = 0; i < 10; i++) axisSel.append(el('option', { value: String(i), textContent: `Axis ${i}` }));
       axisSel.addEventListener('change', () => {
         this.prof().map[ch].axis = parseInt(axisSel.value, 10);
         this.changed();
       });
-      const inv = el('input', { type: 'checkbox' });
+      const inv = el('input', { type: 'checkbox', ariaLabel: CH_LABEL[ch] + 'を反転' });
       inv.addEventListener('change', () => {
         this.prof().map[ch].invert = inv.checked;
         this.changed();
@@ -620,7 +629,6 @@ export class SettingsUI {
       bestDelta: 0,
       until: performance.now() + (d.kind === 'axis' ? 3000 : 5000),
     };
-    this.input.suppressButtons = d.kind === 'button';
     this.statusEl.textContent =
       d.kind === 'axis'
         ? CH_PROMPT[d.channel]
@@ -636,6 +644,10 @@ export class SettingsUI {
     if (!pad) return;
     const p = this.prof();
     if (d.kind === 'button') {
+      // A can both start detection and, after release, be the button to bind.
+      pad.buttons.forEach((b, i) => {
+        if (!b.pressed && b.value <= .5) d.startButtons[i] = false;
+      });
       const i = pad.buttons.findIndex((b, k) => (b.pressed || b.value > 0.5) && !d.startButtons[k]);
       if (i >= 0) {
         let msg = `Button ${i} を割り当てました。`;
@@ -645,12 +657,12 @@ export class SettingsUI {
           if (removed.length) msg += `（「${removed.map((a) => ACTION_LABEL[a]).join('」「')}」から外しました）`;
         }
         this.statusEl.textContent = msg;
-        this.finishDetect();
+        this.detect = null;
         this.refreshAll();
         this.changed();
       } else if (performance.now() > d.until) {
         this.statusEl.textContent = 'タイムアウトしました。';
-        this.finishDetect();
+        this.detect = null;
       }
       return;
     }
@@ -670,14 +682,8 @@ export class SettingsUI {
       } else {
         this.statusEl.textContent = '動きを検出できませんでした。もう一度試してください。';
       }
-      this.finishDetect();
+      this.detect = null;
     }
-  }
-
-  private finishDetect(): void {
-    this.detect = null;
-    // keep suppressing until the detected button is released
-    setTimeout(() => (this.input.suppressButtons = false), 400);
   }
 
   private refreshPads(): void {
@@ -768,7 +774,21 @@ export class SettingsUI {
 
     // transmitter column
     const txNote = el('p', { className: 'hint warn' });
-    const txValues = el('div', { className: 'hint' });
+    // Each drag point is also a native slider for keyboard and D-pad use.
+    const txValues = el('div', { className: 'curve-points' });
+    const controls = Array.from({ length: CURVE_POINTS }, (_, i) => {
+      const label = `${100 * i / (CURVE_POINTS-1)}%`;
+      const point = el('input', { type: 'range', min: '-100', max: '100', step: '1', ariaLabel: 'スロットル ' + label + ' の出力' });
+      const value = el('output');
+      point.addEventListener('input', () => {
+        const profile = tx();
+        if (!profile) return;
+        profile.thrCurve[i] = point.valueAsNumber;
+        this.changed();
+      });
+      txValues.append(el('label', {}, [label, point, value]));
+      return { point, value };
+    });
     txCol.append(
       el('h3', { textContent: '① 送信機（EdgeTX）スロットルカーブ' }),
       txCanvas,
@@ -866,7 +886,11 @@ export class SettingsUI {
         : '未測定：水平・一定高度で 2 秒以上ホバリングすると測れます';
       toMid.disabled = !m || thrMidForMixer(m.mixer, fc) === null;
       toCenter.disabled = !m || !t || m.mixer > fc.throttleLimitPercent;
-      txValues.textContent = t ? `点（スティック 0 / 25 / 50 / 75 / 100 %）: ${t.thrCurve.map((v) => Math.round(v)).join(' / ')}` : '';
+      txValues.hidden = !t;
+      if (t) controls.forEach(({ point, value }, i) => {
+        const v = String(Math.round(t.thrCurve[i]));
+        if (value.value !== v) point.value = value.value = v;
+      });
       txNote.textContent = !t
         ? 'コントローラー未接続：キーボードの入力は送信機を通りません。'
         : !isMonotone(t)
@@ -1328,7 +1352,9 @@ export class SettingsUI {
       ['N', 'モーター音 オン / オフ'],
       ['T', 'チュートリアル 開始 / 終了（アングル編を修了するとアクロ編から）'],
       ['G', 'デモ（自動操縦） 開始 / 終了'],
-      ['Esc / Tab', '設定メニュー'],
+      ['Esc', '設定を開く / 閉じる'],
+      ['設定中', 'タブを ↑↓ で選び、Tab / Shift+Tab で項目を移動します。←→ で値を変更し、Enter または Space で決定します。'],
+      ['ゲームパッド', '設定では LB / RB でタブ切替、十字キーの上下で移動、左右で値を変更、A で決定、B で戻ります。スティックは入力確認に使えます。'],
     ];
     const tutBtn = this.button('チュートリアル：アングル編', () => this.onStartTutorial('angle'), 'primary');
     const acroBtn = this.button('チュートリアル：アクロ編', () => this.onStartTutorial('acro'));
@@ -1362,7 +1388,6 @@ export class SettingsUI {
       this.lastPadId = padId;
       this.cancelCalibration();
       this.detect = null;
-      this.input.suppressButtons = false;
       this.refreshPads();
       this.refreshAll();
     }
@@ -1372,6 +1397,10 @@ export class SettingsUI {
   update(): void {
     if (!this.open) return;
     this.checkDevice();
+    const pad = this.input.getGamepad();
+    const prompt = this.detect || this.calibration ? this.statusEl.textContent ?? '' : '';
+    this.navigation.update(pad, pad ? this.input.profileFor(pad).buttons.menu : -1, !!this.detect, prompt);
+    if (!this.open) return;
     this.updateDetect();
     if (this.calibration && !this.calibration.sample(this.input.getGamepad(), this.input.activeProfile())) this.cancelCalibration();
     for (const f of this.live) f();

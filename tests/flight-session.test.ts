@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PerspectiveCamera, Vector3 } from 'three';
 import { Calibration, InputManager } from '../src/input';
+import { SettingsPad } from '../src/settingsNavigation';
 import { defaultSettings, INPUT_PRESETS } from '../src/settings';
 import { DemoMode } from '../src/demo';
 import { gateDirection, RaceTracker } from '../src/race';
@@ -29,6 +30,89 @@ function controls(pads: (Gamepad | null)[] = []) {
     window.dispatchEvent(Object.assign(new Event(type), { code, repeat }));
   return { settings, input, key };
 }
+
+describe('settings input', () => {
+  function sample(buttons: number[], y = 0, index = 0): Gamepad {
+    return {
+      ...pad(index, y), axes: [y, y, -y, -y],
+      buttons: Array.from({ length: 16 }, (_, i) => ({
+        pressed: buttons.includes(i), touched: buttons.includes(i), value: Number(buttons.includes(i)),
+      })),
+    };
+  }
+
+  it('leaves Tab alone in flight and gives the open menu exclusive keyboard input', () => {
+    const { input, key } = controls();
+    const menu = { open: false, keydown: vi.fn() };
+    input.settingsMenu = menu;
+    input.onAction = vi.fn();
+    const tab = Object.assign(new Event('keydown', { cancelable: true }), { code: 'Tab' });
+    window.dispatchEvent(tab);
+    expect(tab.defaultPrevented).toBe(false);
+    expect(input.onAction).not.toHaveBeenCalled();
+    key('Escape');
+    expect(input.onAction).toHaveBeenCalledExactlyOnceWith('menu');
+    menu.open = true;
+    for (const code of ['Tab', 'KeyR', 'ArrowRight', 'Space', 'Enter', 'Escape']) key(code);
+    expect(menu.keydown).toHaveBeenCalledTimes(6);
+    expect(input.onAction).toHaveBeenCalledTimes(1);
+    expect(input.anyFlightKey()).toBe(false);
+  });
+
+  it('keeps all four axes live without using them as menu input or triggering flight commands', () => {
+    const pads = [sample([])];
+    const { input } = controls(pads);
+    const menu = { open: false, keydown: vi.fn() };
+    input.settingsMenu = menu;
+    const actions: string[] = [];
+    input.onAction = a => {
+      actions.push(a);
+      if (a === 'menu') menu.open = true;
+    };
+    input.flightEnabled = () => !menu.open;
+    const nav = new SettingsPad();
+    const poll = (buttons: number[], y = 0) => {
+      pads[0] = sample(buttons, y);
+      input.update(.016);
+      return menu.open ? nav.poll(pads[0], 8, false, 0) : null;
+    };
+    poll([]);
+    expect(poll([8, 0])).toBeNull();
+    expect(poll([], -1)).toBeNull();
+    expect(input.sticks).toEqual({ throttle: 1, yaw: -1, pitch: -1, roll: 1 });
+    expect(poll([], 1)).toBeNull();
+    expect(poll([12])).toBe('up');
+    expect(poll([13])).toBe('down');
+    expect(poll([14])).toBe('left');
+    expect(poll([15])).toBe('right');
+    expect(poll([4])).toBe('previousTab');
+    expect(poll([5])).toBe('nextTab');
+    expect(poll([0])).toBe('select');
+    expect(poll([1])).toBe('back');
+    expect(poll([8, 13])).toBe('close');
+    menu.open = false;
+    poll([8, 13]);
+    expect(actions).toEqual(['menu']);
+  });
+
+  it('repeats only directions and ignores captures and held buttons on replacement pads', () => {
+    const nav = new SettingsPad();
+    const poll = (t: number, buttons: number[], capture = false, index = 0) =>
+      nav.poll(sample(buttons, 0, index), 8, capture, t);
+    expect(poll(0, [8])).toBeNull();
+    expect(poll(20, [15])).toBe('right');
+    expect(poll(300, [15])).toBeNull();
+    expect(poll(420, [15])).toBe('right');
+    expect(poll(421, [15])).toBeNull();
+    expect(poll(540, [15])).toBe('right');
+    expect(poll(600, [0])).toBe('select');
+    expect(poll(1200, [0])).toBeNull();
+    expect(poll(1300, [1], true)).toBeNull();
+    expect(poll(2100, [1])).toBeNull();
+    expect(poll(2200, [13], false, 1)).toBeNull();
+    expect(poll(3000, [13], false, 1)).toBeNull();
+  });
+});
 
 describe('pause menu input', () => {
   function controller(mapping: GamepadMappingType = 'standard') {
