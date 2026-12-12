@@ -440,10 +440,10 @@ input.onAction = (a) => {
       if (demo.active) break;
       if (turtleOn) {
         setTurtle(false);
-        showFlash('TURTLE OFF');
+        showFlash(tr('turtleOff'));
       } else if (quad.grounded) {
         setTurtle(true); // the HUD shows TURTLE MODE and how to use it
-      } else showFlash('LAND FIRST');
+      } else showFlash(tr('landFirst'));
       break;
     case 'view':
       settings.sim.view = VIEWS[(VIEWS.indexOf(settings.sim.view) + 1) % VIEWS.length];
@@ -464,7 +464,7 @@ input.onAction = (a) => {
     case 'mute':
       settings.audio.enabled = !settings.audio.enabled;
       saveSettings(settings);
-      showFlash(settings.audio.enabled ? 'SOUND ON' : 'SOUND OFF');
+      showFlash(tr(settings.audio.enabled ? 'soundOn' : 'soundOff'));
       break;
   }
 };
@@ -502,7 +502,7 @@ function updateRecovery(dt: number): void {
   if (turtleOn && upright) {
     setTurtle(false);
     quad.crashed = false;
-    showFlash('UPRIGHT');
+    showFlash(tr('upright'));
   }
   const still = quad.grounded && quad.vel.length() < 0.3 && quad.w.length() < 1;
   // tipped over and stuck without a crash (a soft flip, or left armed): there is no disarm switch, so
@@ -532,7 +532,7 @@ let capAlarmShown = false;
 /** Flash LAND SOON once when the alarm trips (the OSD line then stays on). */
 function checkCapAlarm(): void {
   const on = capAlarmOn();
-  if (on && !capAlarmShown && !demo.active) showFlash('LAND SOON');
+  if (on && !capAlarmShown && !demo.active) showFlash(tr('landSoon'));
   capAlarmShown = on;
 }
 
@@ -558,11 +558,11 @@ function stepPhysics(dt: number): void {
     acc -= h;
     if (!quad.crashed) {
       const ev = race.update(prevPos, quad.pos, simTime, !tutorial.active);
-      if (ev?.kind === 'start') showFlash('GO!');
+      if (ev?.kind === 'start') showFlash(tr('goRace'));
       else if (ev?.kind === 'lap') {
-        if (demo.active) showFlash(`DEMO LAP ${fmtTime(ev.time)}`);
+        if (demo.active) showFlash(tr('demoLapTime', { time: fmtTime(ev.time) }));
         else {
-          showFlash(`LAP ${fmtTime(ev.time)}${ev.best ? '  BEST!' : ''}`);
+          showFlash(tr('lapTime', { time: fmtTime(ev.time) }) + (ev.best ? `  ${tr('newBest')}` : ''));
           if (ev.best) bestLaps.submit(recordKey(course, world.gateSize), ev.time);
         }
       }
