@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Matrix4, PerspectiveCamera, Quaternion, Scene, Vector3, type WebGLRenderer } from 'three';
+import { Matrix4, PerspectiveCamera, Quaternion, Scene, Vector3, type Mesh, type WebGLRenderer } from 'three';
 import { createLayer, HeadRig, Headset } from '../src/headset';
+import { defaultSettings, loadSettings, saveSettings } from '../src/settings';
+import { storage } from '../src/storage';
 import { gateDirection, makeGate } from '../src/race';
 
 const up = new Vector3(0, 1, 0);
@@ -75,8 +77,40 @@ describe('headset views', () => {
   });
 });
 
+describe('goggle settings', () => {
+  it('fills in the new defaults without changing the saved camera or noise', () => {
+    const get = vi.spyOn(storage, 'getItem');
+    try {
+      for (const video of [{}, { goggleAspect: '3:2', goggleFov: 39 }, { goggleAspect: 'bad', goggleFov: 86 }]) {
+        get.mockReturnValue(JSON.stringify({ video: { ...video, analogNoise: .35 }, quad: { fov: 119 } }));
+        expect(loadSettings()).toMatchObject({
+          video: { goggleAspect: '4:3', goggleFov: 46, analogNoise: .35 }, quad: { fov: 119 },
+        });
+      }
+    } finally {
+      get.mockRestore();
+    }
+  });
+
+  it('persists a custom display independently of the camera', () => {
+    const set = vi.spyOn(storage, 'setItem').mockImplementation(() => {});
+    const get = vi.spyOn(storage, 'getItem');
+    try {
+      const s = defaultSettings();
+      s.video.goggleAspect = '16:9';
+      s.video.goggleFov = 84;
+      saveSettings(s);
+      get.mockReturnValue(set.mock.calls[0][1]);
+      expect(loadSettings()).toMatchObject({ video: s.video, quad: { fov: s.quad.fov } });
+    } finally {
+      set.mockRestore();
+      get.mockRestore();
+    }
+  });
+});
+
 describe('headset render passes', () => {
-  function fixture() {
+  function fixture(video = defaultSettings().video) {
     const previous = {};
     const renderer = {
       extensions: { has: () => true }, setRenderTargetFramebuffer: vi.fn(),
@@ -84,10 +118,33 @@ describe('headset render passes', () => {
     };
     const scene = new Scene();
     const headset = new Headset(renderer as unknown as WebGLRenderer, scene, {} as HTMLCanvasElement,
-      'goggles', {} as XRSession, {} as XRReferenceSpace, layer);
+      'goggles', {} as XRSession, {} as XRReferenceSpace, layer, video);
     const lens = new PerspectiveCamera();
     return { renderer, headset, scene, lens, previous };
   }
+
+  it.each([
+    ['4:3', 46, 4 / 3], ['4:3', 85, 4 / 3], ['16:9', 40, 16 / 9], ['16:9', 84, 16 / 9],
+  ] as const)('matches the feed, screen and OSD at %s and %i degrees', (goggleAspect, goggleFov, aspect) => {
+    const { headset, renderer, lens, scene } = fixture({ ...defaultSettings().video, goggleAspect, goggleFov });
+    headset.prepare(lens, pose(0));
+    headset.render(lens, true, true);
+    const target = renderer.setRenderTarget.mock.calls[0][0];
+    expect(target.width / target.height).toBeCloseTo(aspect);
+    const screen: Scene = renderer.render.mock.calls[1][0];
+    const [feed, osd] = screen.children as Mesh[];
+    expect(feed.scale.x / feed.scale.y).toBeCloseTo(aspect);
+    const diagonal = Math.hypot(feed.scale.x, feed.scale.y);
+    expect(360 / Math.PI * Math.atan(diagonal / (2 * -feed.position.z))).toBeCloseTo(goggleFov);
+    expect(osd.scale).toEqual(feed.scale);
+    headset.switchMode();
+    expect(headset.aspect).toBeCloseTo(16 / 9);
+    expect(scene.children[0].scale.x / scene.children[0].scale.y).toBeCloseTo(16 / 9);
+    headset.switchMode();
+    expect(headset.aspect).toBeCloseTo(aspect);
+    expect(osd.scale).toEqual(feed.scale);
+    headset.dispose();
+  });
 
   it('reuses a paused mono image, switches in place and removes the HUD on exit', () => {
     const { renderer, headset, scene, lens, previous } = fixture();

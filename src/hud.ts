@@ -77,10 +77,10 @@ export class Hud {
     this.resize();
   }
 
-  resize(immersive = false): void {
-    if (immersive) {
-      // A fixed texture independent of the monitor's shape and pixel density.
-      this.canvas.width = 1280;
+  resize(headsetAspect?: number): void {
+    if (headsetAspect !== undefined) {
+      // Match the virtual display without stretching glyphs or the horizon.
+      this.canvas.width = Math.round(720 * headsetAspect);
       this.canvas.height = 720;
       this.scale = 1.25;
       return;
@@ -91,8 +91,7 @@ export class Hud {
     this.scale = dpr * Math.max(0.7, Math.min(1.6, window.innerHeight / 800));
   }
 
-  /** The headset texture is always 1280 × 720. Leave the flight line clear
-   * until the pilot explicitly opens the course picker. */
+  /** Keep the bar above the bottom telemetry on the narrower 4:3 display. */
   drawPause(menu: PauseDisplay, mode: string, shortcut: string): void {
     const g = this.ctx;
     const { picking, labels, selected, hints } = menu;
@@ -103,16 +102,17 @@ export class Hud {
       g.fill();
     };
     g.save();
-    const top = picking ? 150 : 454;
+    const center = this.canvas.width / 2;
+    const top = picking ? 150 : this.canvas.width === 960 ? 426 : 454;
     const width = picking ? 520 : 904;
     const height = 114 + (picking ? labels.length : 1) * 54;
-    const left = 640 - width / 2;
+    const left = center - width / 2;
     panel(left, top, width, height, 'rgba(9,20,34,.94)');
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     g.font = 'bold 26px system-ui';
     g.fillStyle = '#f2f7fd';
-    g.fillText(picking ? 'コース選択' : `一時停止　·　${mode}`, 640, top + 31);
+    g.fillText(picking ? 'コース選択' : `一時停止　·　${mode}`, center, top + 31);
     const w = (width - 36) / (picking ? 1 : labels.length);
     labels.forEach((label, i) => {
       const x = left + 18 + (picking ? 0 : i * w);
@@ -123,7 +123,7 @@ export class Hud {
     });
     g.font = '22px system-ui';
     g.fillStyle = '#c9d8e9';
-    g.fillText(picking ? hints : hints + shortcut, 640, top + height - 30, width - 42);
+    g.fillText(picking ? hints : hints + shortcut, center, top + height - 30, width - 42);
     g.restore();
   }
 

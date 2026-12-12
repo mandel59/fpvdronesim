@@ -10,6 +10,8 @@ import { defaultTx, sanitizeTx, type TxSettings } from './transmitter';
 export type FlightMode = 'angle' | 'trainer' | 'acro';
 export const FLIGHT_MODES: FlightMode[] = ['angle', 'trainer', 'acro'];
 export type ViewMode = 'fpv' | 'chase' | 'los';
+export const GOGGLE_ASPECTS = { '4:3': 4 / 3, '16:9': 16 / 9 } as const;
+export const GOGGLE_FOV = { min: 40, max: 85, initial: 46 };
 export type SpeedUnit = 'kmh' | 'ms';
 export type Channel = 'throttle' | 'yaw' | 'pitch' | 'roll';
 export const CHANNELS: Channel[] = ['throttle', 'yaw', 'pitch', 'roll'];
@@ -152,6 +154,9 @@ export interface Settings {
     capAlarmMah: number;
   };
   video: {
+    goggleAspect: keyof typeof GOGGLE_ASPECTS;
+    /** Apparent diagonal size of the screen in degrees, independent of camera FOV. */
+    goggleFov: number;
     /** Strength of simulated analog video interference, 0 (off) to 1. */
     analogNoise: number;
     /** electronic image stabilization of the FPV camera */
@@ -330,6 +335,8 @@ export function defaultSettings(): Settings {
       capAlarmMah: 1200,
     },
     video: {
+      goggleAspect: '4:3',
+      goggleFov: GOGGLE_FOV.initial,
       analogNoise: 0,
       stabilizer: 'off',
       horizonLock: false,
@@ -424,6 +431,9 @@ export function loadSettings(): Settings {
       const parsed = JSON.parse(raw);
       mergeInto(s as unknown as Record<string, unknown>, parsed);
       migrateThrottle(s, parsed);
+      if (!Object.hasOwn(GOGGLE_ASPECTS, s.video.goggleAspect)) s.video.goggleAspect = '4:3';
+      const fov = s.video.goggleFov;
+      if (!Number.isInteger(fov) || fov < GOGGLE_FOV.min || fov > GOGGLE_FOV.max) s.video.goggleFov = GOGGLE_FOV.initial;
       if (s.video.analogNoise < 0 || s.video.analogNoise > 1) s.video.analogNoise = 0;
       if (!['off', 'normal', 'strong'].includes(s.video.stabilizer)) s.video.stabilizer = 'off';
       if (!COURSES.some((c) => c.id === s.courseId)) s.courseId = DEFAULT_COURSE_ID;

@@ -1,8 +1,8 @@
 import * as THREE from 'three';
+import { GOGGLE_ASPECTS, type Settings } from './settings';
 
 export type HeadsetMode = 'goggles' | 'stereo';
 export const HEADSET_NAMES = { goggles: 'FPV ゴーグル', stereo: '立体視 VR' };
-export const GOGGLES_ASPECT = 16 / 9;
 
 /** Keep the FPV lens, the centre of the viewer and the eyes separate. */
 export class HeadRig {
@@ -61,7 +61,7 @@ export class HeadRig {
 }
 
 const DISTANCE = 2;
-const WIDTH = 2 * DISTANCE * Math.tan(THREE.MathUtils.degToRad(38));
+const STEREO_HUD_WIDTH = 2 * DISTANCE * Math.tan(THREE.MathUtils.degToRad(38)) * .8;
 
 // Three r187 exposes this hook for an externally owned framebuffer (also used
 // by its WebXRManager), but @types/three omits it.
@@ -85,7 +85,8 @@ export async function createLayer(session: XRSession, gl: WebGLRenderingContext 
 export class Headset {
   readonly rig = new HeadRig();
   private readonly screen = new THREE.Scene();
-  private readonly plane = new THREE.PlaneGeometry(WIDTH, WIDTH / GOGGLES_ASPECT);
+  private readonly plane = new THREE.PlaneGeometry();
+  private readonly goggleAspect: number;
   private readonly video = new THREE.Mesh(this.plane, new THREE.MeshBasicMaterial());
   private readonly osd: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
   private readonly texture: THREE.CanvasTexture;
@@ -95,10 +96,15 @@ export class Headset {
 
   constructor(private renderer: THREE.WebGLRenderer, private world: THREE.Scene,
               canvas: HTMLCanvasElement, public mode: HeadsetMode, readonly session: XRSession,
-              readonly space: XRReferenceSpace, private layer: XRWebGLLayer) {
+              readonly space: XRReferenceSpace, private layer: XRWebGLLayer, video: Settings['video']) {
     this.output = Object.assign(new THREE.WebGLRenderTarget(layer.framebufferWidth, layer.framebufferHeight, {
       colorSpace: THREE.SRGBColorSpace,
     }), { isXRRenderTarget: true });
+    // The diagonal subtends the selected angle at the centre of the eyes.
+    this.goggleAspect = GOGGLE_ASPECTS[video.goggleAspect];
+    const diagonal = 2 * DISTANCE * Math.tan(THREE.MathUtils.degToRad(video.goggleFov) / 2);
+    const height = diagonal / Math.hypot(this.goggleAspect, 1);
+    this.video.scale.set(height * this.goggleAspect, height, 1);
     this.video.position.z = -DISTANCE;
     this.screen.add(this.video);
     this.texture = new THREE.CanvasTexture(canvas);
@@ -113,20 +119,28 @@ export class Headset {
     this.placeDisplay();
   }
 
+  get aspect(): number {
+    return this.mode === 'goggles' ? this.goggleAspect : 16 / 9;
+  }
+
   private placeDisplay(): void {
     if (this.mode === 'goggles') {
       this.screen.add(this.osd);
-      this.osd.scale.setScalar(1);
+      this.osd.scale.copy(this.video.scale);
     } else {
       this.world.add(this.osd);
-      this.osd.scale.setScalar(.8);
+      this.osd.scale.set(STEREO_HUD_WIDTH, STEREO_HUD_WIDTH / this.aspect, 1);
     }
     this.refresh = true;
     this.rig.recenter();
   }
 
   switchMode(): void {
+    const previous = this.aspect;
     this.mode = this.mode === 'goggles' ? 'stereo' : 'goggles';
+    // WebGL texture storage is immutable. Reallocate on the next HUD upload
+    // when switching between a 4:3 feed and the wide stereo overlay.
+    if (previous !== this.aspect) this.texture.dispose();
     this.placeDisplay();
   }
 
@@ -149,7 +163,7 @@ export class Headset {
         if (!this.buffer) {
           // Preserve highlights until the screen material applies tone mapping.
           const hdr = r.extensions.has('EXT_color_buffer_float');
-          this.buffer = new THREE.WebGLRenderTarget(1600, 900, {
+          this.buffer = new THREE.WebGLRenderTarget(Math.round(900 * this.goggleAspect), 900, {
             type: hdr ? THREE.HalfFloatType : THREE.UnsignedByteType, samples: 2,
           });
           this.video.material.map = this.buffer.texture;

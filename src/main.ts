@@ -8,7 +8,7 @@ import { AnalogNoise } from './analogNoise';
 import { DemoMode } from './demo';
 import { createDroneModel } from './droneModel';
 import { fmtTime, Hud } from './hud';
-import { createLayer, GOGGLES_ASPECT, HEADSET_NAMES, Headset } from './headset';
+import { createLayer, HEADSET_NAMES, Headset } from './headset';
 import { InputManager } from './input';
 import { keycap } from './uiElements';
 import { PauseMenu } from './pause';
@@ -171,9 +171,9 @@ function onResize(): void {
   renderDirty = true;
   const w = window.innerWidth, h = window.innerHeight;
   if (!headset) renderer.setSize(w, h);
-  hud.resize(!!headset);
+  hud.resize(headset?.aspect);
   hudTime = -Infinity;
-  const aspect = headset ? GOGGLES_ASPECT : w / h;
+  const aspect = headset?.aspect ?? w / h;
   const hfov = THREE.MathUtils.degToRad(settings.quad.fov);
   // electronic stabilization crops the image: the visible field of view shrinks
   const half = Math.tan(hfov / 2) * stabFovScale(settings.video.stabilizer);
@@ -289,8 +289,7 @@ function switchHeadset(): void {
   headset.switchMode();
   xrLabel.textContent = HEADSET_NAMES[headset.mode];
   showFlash(xrLabel.textContent);
-  hudTime = -Infinity;
-  renderDirty = true;
+  onResize();
 }
 
 function pauseHeadset(): void {
@@ -311,7 +310,7 @@ ui.onStartHeadset = async mode => {
       await session.end();
       return '';
     }
-    headset = new Headset(renderer, scene, hud.canvas, mode, session, space, layer);
+    headset = new Headset(renderer, scene, hud.canvas, mode, session, space, layer, settings.video);
     session.addEventListener('end', restoreDesktop, { once: true });
     renderer.setAnimationLoop(null);
     session.requestAnimationFrame(frame);
